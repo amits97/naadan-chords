@@ -101,152 +101,166 @@ async function blockAds(page) {
   );
 }
 
+const HOSTNAME = "https://www.naadanchords.com";
+const API_URL = "https://api.naadanchords.com";
+const NOT_FOUND_URL = `${HOSTNAME}/page/not/found`;
+const NOT_FOUND_CACHE_KEY = "not-found";
+const ALLOWED_HOSTNAMES = [
+  "www.naadanchords.com",
+  "naadanchords.com",
+  "www.nadanchords.com",
+  "nadanchords.com",
+];
+const ALLOWED_TAB_NAMES = ["chords", "tabs", "video"];
+const SLUG_PATH = /^\/([a-z0-9-]{3,200})$/;
+const SITEMAP_TTL = 5 * 60 * 1000;
+const API_TIMEOUT = 5000;
+
+let sitemap = { urls: [], fetchedAt: 0 };
+
+async function getSitemapUrls() {
+  if (Date.now() - sitemap.fetchedAt < SITEMAP_TTL) {
+    return sitemap.urls;
+  }
+
+  const { data } = await axios.get(`${HOSTNAME}/sitemap.xml`);
+  const urls = new XMLParser().parse(data).urlset.url.map((item) => item.loc);
+  sitemap = { urls, fetchedAt: Date.now() };
+  return urls;
+}
+
+const findSitemapUrl = (sitemapUrls, url) =>
+  sitemapUrls.find((loc) => loc === url || loc === `${url}/`);
+
+const withTab = (url, tabName) => {
+  const urlWithTab = new URL(url);
+  if (tabName) {
+    urlWithTab.searchParams.append("tab", tabName);
+  }
+  return urlWithTab.href;
+};
+
+export async function findRedirectUrl(sitemapUrls, targetUrl) {
+  const [, slug] = new URL(targetUrl).pathname.match(SLUG_PATH) ?? [];
+  if (!slug) {
+    return undefined;
+  }
+
+  try {
+    const { data } = await axios.get(
+      `${API_URL}/posts/${encodeURIComponent(slug)}`,
+      { timeout: API_TIMEOUT },
+    );
+    return findSitemapUrl(sitemapUrls, `${HOSTNAME}/${data.postId}`);
+  } catch (e) {
+    return undefined;
+  }
+}
+
+async function renderPage(url) {
+  const browser = await launchBrowser();
+
+  try {
+    const page = await browser.newPage();
+    await blockAds(page);
+    await page.goto(url, { waitUntil: "networkidle2" });
+
+    await page.evaluate(() => {
+      const script = document.createElement("script");
+      script.innerHTML = "window.isPrerendered = true;";
+      document.head.prepend(script);
+    });
+
+    await page.evaluate(() => {
+      document.querySelectorAll("script").forEach((element) => {
+        if (element.src.includes("googlesyndication")) {
+          element.remove();
+        }
+      });
+    });
+
+    await page.evaluate((selector) => {
+      document.querySelectorAll(selector).forEach((element) => element.remove());
+    }, ".ad, .google-auto-placed");
+
+    const readMeta = (name) =>
+      page
+        .$eval(`head > meta[name='${name}']`, (element) => element.content)
+        .catch(() => undefined);
+
+    return {
+      html: await page.content(),
+      status: await readMeta("prerender-status-code"),
+      location: await readMeta("prerender-header"),
+    };
+  } finally {
+    await browser.close();
+  }
+}
+
+async function notFoundResponse() {
+  let html = await dynamoDbCache(NOT_FOUND_CACHE_KEY);
+
+  if (!html) {
+    ({ html } = await renderPage(NOT_FOUND_URL));
+    await writeDynamoDbCache(NOT_FOUND_CACHE_KEY, html);
+  }
+
+  return custom(404, html);
+}
+
+async function pageResponse(url) {
+  const { html, status, location } = await renderPage(url);
+
+  if (status === "301" && location) {
+    return redirect(location);
+  }
+  if (status === "501") {
+    return custom(404, html);
+  }
+  if (status && status !== "301") {
+    return custom(parseInt(status), html);
+  }
+
+  await writeDynamoDbCache(url, html);
+  return success(html);
+}
+
 export async function handler(event) {
-  const ERROR_MESSAGE = "No query parameter given!";
-  const INVALID_URL = "Invalid URL!";
-  const ALLOWED_HOSTNAMES = [
-    "www.naadanchords.com",
-    "naadanchords.com",
-    "www.nadanchords.com",
-    "nadanchords.com",
-  ];
-  const ALLOWED_TAB_NAMES = ["chords", "tabs", "video"];
-  const HOSTNAME = "https://www.naadanchords.com";
+  const rawUrl = event.queryStringParameters?.url;
+  if (!rawUrl) {
+    return failure("No query parameter given!");
+  }
 
-  if (event.queryStringParameters) {
-    const rawUrl = event.queryStringParameters.url;
-    const targetUrl = trimUrl(rawUrl);
-    let parsedUrl;
+  const targetUrl = trimUrl(rawUrl);
+  const parsedUrl = new URL(targetUrl);
+  if (!ALLOWED_HOSTNAMES.includes(parsedUrl.hostname)) {
+    return failure("Invalid URL!");
+  }
 
-    if (!targetUrl) {
-      return failure(ERROR_MESSAGE);
-    } else {
-      parsedUrl = new URL(targetUrl);
-      if (!ALLOWED_HOSTNAMES.includes(parsedUrl.hostname)) {
-        return failure(INVALID_URL);
-      }
+  const rawTabParam = new URL(rawUrl).searchParams.get("tab");
+  const tabName = ALLOWED_TAB_NAMES.find((name) => name === rawTabParam);
+
+  const cachedHtml = await dynamoDbCache(withTab(targetUrl, tabName));
+  if (cachedHtml) {
+    return success(cachedHtml);
+  }
+
+  try {
+    const sitemapUrls = await getSitemapUrls();
+    const sitemapUrl = findSitemapUrl(sitemapUrls, targetUrl);
+
+    if (sitemapUrl) {
+      return await pageResponse(withTab(sitemapUrl, tabName));
     }
 
-    let rawUrlObj = new URL(rawUrl);
-    let rawTabParam = new URLSearchParams(rawUrlObj.search).get("tab");
-    let whitelistedTabName =
-      ALLOWED_TAB_NAMES[ALLOWED_TAB_NAMES.indexOf(rawTabParam)];
-
-    if (whitelistedTabName) {
-      parsedUrl.searchParams.append("tab", whitelistedTabName);
+    const redirectUrl = await findRedirectUrl(sitemapUrls, targetUrl);
+    if (redirectUrl) {
+      return redirect(withTab(redirectUrl, tabName));
     }
 
-    //Check if cache present in DynamoDB
-    let cache = await dynamoDbCache(parsedUrl.href);
-    if (cache) {
-      return success(cache);
-    }
-
-    const browser = await launchBrowser();
-
-    // Allow only URLs from sitemap
-    let whitelistedURL;
-    try {
-      let sitemapResult = await axios.get(`${HOSTNAME}/sitemap.xml`);
-      const parser = new XMLParser();
-      const jObj = parser.parse(sitemapResult.data);
-      const urlArray = jObj.urlset.url.map((item) => item.loc);
-      whitelistedURL = urlArray[urlArray.indexOf(targetUrl)];
-      if (!whitelistedURL) {
-        // Try appending trailing slash
-        whitelistedURL = urlArray[urlArray.indexOf(`${targetUrl}/`)];
-      }
-    } catch (e) {
-      return failure(e);
-    }
-
-    if (!whitelistedURL) {
-      whitelistedURL = `${HOSTNAME}/page/not/found`;
-    }
-
-    try {
-      let page = await browser.newPage();
-      await blockAds(page);
-
-      let url = new URL(whitelistedURL);
-
-      if (whitelistedTabName) {
-        // Set tab name
-        url.searchParams.append("tab", whitelistedTabName);
-      }
-
-      // Set flag to disable speedy mode
-      await page.goto(url.href, { waitUntil: "networkidle2" });
-
-      // Set a window variable to indicate prerendering
-      await page.evaluate(() => {
-        const script = document.createElement("script");
-        script.innerHTML = "window.isPrerendered = true;";
-        document.head.prepend(script);
-      });
-
-      // Remove google ads script tags
-      await page.evaluate(() => {
-        var elements = document.querySelectorAll("script");
-        for (let i = 0; i < elements.length; i++) {
-          if (elements[i].src.includes("googlesyndication")) {
-            elements[i].parentNode.removeChild(elements[i]);
-          }
-        }
-      });
-
-      // remove layout breaking ads
-      let elementClassToRemove = ".ad, .google-auto-placed";
-
-      await page.evaluate((sel) => {
-        var elements = document.querySelectorAll(sel);
-        for (let i = 0; i < elements.length; i++) {
-          elements[i].parentNode.removeChild(elements[i]);
-        }
-      }, elementClassToRemove);
-
-      const result = await page.content();
-
-      //Check for status code
-      let status;
-      try {
-        await page.$("head > meta[name='prerender-status-code']");
-        status = await page.$eval(
-          "head > meta[name='prerender-status-code']",
-          (element) => element.content
-        );
-      } catch (e) {
-        // do nothing for now
-      }
-
-      if (status) {
-        if (status === "301") {
-          try {
-            await page.$("head > meta[name='prerender-header']");
-            let redirectUrl = await page.$eval(
-              "head > meta[name='prerender-header']",
-              (element) => element.content
-            );
-            browser.close();
-            return redirect(redirectUrl);
-          } catch (e) {
-            // do nothing for now
-          }
-        } else if (status === "501") {
-          browser.close();
-          return custom(404, result);
-        } else {
-          browser.close();
-          return custom(parseInt(status), result);
-        }
-      }
-      browser.close();
-      await writeDynamoDbCache(url.href, result);
-      return success(result);
-    } catch (e) {
-      return failure(e);
-    }
-  } else {
-    return failure(ERROR_MESSAGE);
+    return await notFoundResponse();
+  } catch (e) {
+    return failure(e);
   }
 }
