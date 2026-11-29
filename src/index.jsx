@@ -5,6 +5,7 @@ import { BrowserRouter as Router } from "react-router-dom";
 import { Amplify } from "aws-amplify";
 import config from "./config";
 import App from "./App";
+import { initAnalytics } from "./libs/analytics-lib";
 import * as serviceWorker from "./serviceWorker";
 
 import "./index.css";
@@ -49,6 +50,8 @@ Amplify.configure({
     },
   },
 });
+
+initAnalytics();
 
 ReactDOM.render(
   <Router>

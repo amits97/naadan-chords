@@ -1,7 +1,7 @@
 import React, { Component } from "react";
 import { Helmet } from "react-helmet";
-import ReactGA from "react-ga4";
 import * as urlLib from "../libs/url-lib";
+import { trackPageView } from "../libs/analytics-lib";
 import { slugify, capitalizeFirstLetter, API } from "../libs/utils";
 import Content from "./Content";
 
@@ -349,12 +349,6 @@ export default class Posts extends Component {
         });
       }
     }
-
-    ReactGA.initialize("G-010SJNDMCP");
-    ReactGA.send({
-      hitType: "pageview",
-      page: `${window.location.pathname}${window.location.search}`,
-    });
   }
 
   setLoadingAndLoadData = () => {
@@ -411,11 +405,6 @@ export default class Posts extends Component {
       //clear search
       this.props.setSearch("");
     }
-
-    ReactGA.send({
-      hitType: "pageview",
-      page: `${window.location.pathname}${window.location.search}`,
-    });
   };
 
   logPostVisit = async () => {
@@ -431,6 +420,10 @@ export default class Posts extends Component {
   };
 
   componentDidUpdate(prevProps, prevState) {
+    if (prevState.isLoading && !this.state.isLoading) {
+      trackPageView();
+    }
+
     if (this.props.search || prevProps.search) {
       this.componentDidUpdateSearch(prevProps);
     } else {
@@ -464,10 +457,13 @@ export default class Posts extends Component {
             //coming back home
             if (this.props.isHomePage && !prevProps.search) {
               if (this.state.homePosts.length > 0) {
-                this.setState({
-                  posts: this.state.homePosts,
-                  lastEvaluatedPost: this.state.lastEvaluatedHomePost,
-                });
+                this.setState(
+                  {
+                    posts: this.state.homePosts,
+                    lastEvaluatedPost: this.state.lastEvaluatedHomePost,
+                  },
+                  trackPageView,
+                );
                 window.scrollTo(0, this.state.scrollY);
                 return;
               }
@@ -482,10 +478,6 @@ export default class Posts extends Component {
             adKey: this.props.pageKey,
           });
         }
-        ReactGA.send({
-          hitType: "pageview",
-          page: `${window.location.pathname}${window.location.search}`,
-        });
       }
     }
 

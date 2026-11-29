@@ -418,7 +418,7 @@ class App extends Component {
             <Footer
               {...this.props}
               {...childProps}
-              pageKey={window.location.href}
+              pageKey={`${window.location.pathname}${window.location.search}`}
             />
           </div>
         </>
