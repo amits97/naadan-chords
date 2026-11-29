@@ -1,115 +1,73 @@
 import NodeCache from "node-cache";
 import * as dynamoDbLib from "../libs/dynamodb-lib";
-import * as userNameLib from "../libs/username-lib";
-import { success, failure } from "../libs/response-lib";
-import { appendRatings } from "../common/post-ratings";
-import { appendCommentsCount } from "../common/post-comments";
+import { success, notFound, failure } from "../libs/response-lib";
+import { getPostIds } from "../common/post-ids";
+import { enrichPost } from "../common/post-enrich";
 
 const cacheTTL = 300; // 5 mins
 const myCache = new NodeCache();
 
-myCache.set("getCache", {}, cacheTTL);
+const MIN_SLUG_FRAGMENT_LENGTH = 3;
 
-function retryLoop(postId, cache = {}, cacheKey = "") {
-  let keywords = postId.split("-");
+async function getPost(postId) {
+  const result = await dynamoDbLib.call("get", {
+    TableName: "NaadanChords",
+    Key: { postId },
+  });
+  return result.Item;
+}
 
-  if (keywords.length > 1) {
-    keywords.pop();
-    return retryGet(keywords.join("-"), cache, cacheKey);
-  } else {
-    return failure({ status: false, error: "Item not found." });
+export function findClosestPostId(postIds, slug) {
+  const segments = slug.split("-");
+
+  while (segments.join("-").length >= MIN_SLUG_FRAGMENT_LENGTH) {
+    const fragment = segments.join("-");
+    const match =
+      postIds.find((postId) => postId === fragment) ??
+      postIds.find((postId) => postId.includes(fragment));
+    if (match) {
+      return match;
+    }
+    segments.pop();
   }
 }
 
-async function retryGet(postId, cache = {}, cacheKey = "") {
-  let params = {
-    TableName: "NaadanChords",
-    ScanFilter: {
-      postId: {
-        ComparisonOperator: "CONTAINS",
-        AttributeValueList: [postId],
-      },
-    },
-  };
-
-  if (postId.length > 2) {
-    try {
-      const result = await dynamoDbLib.call("scan", params);
-      if (result.Items.length > 0) {
-        let finalResult = result.Items[0];
-        let userId = finalResult.userId;
-
-        //Get full attributes of author
-        let authorAttributes = await userNameLib.getAuthorAttributes(userId);
-        finalResult.authorName = authorAttributes.authorName;
-        finalResult.userName =
-          authorAttributes.preferredUsername ?? authorAttributes.userName;
-        finalResult.authorPicture = authorAttributes.picture;
-
-        //Do not expose userId
-        delete finalResult.userId;
-
-        finalResult = await appendRatings({ Items: [finalResult] });
-        finalResult = await appendCommentsCount(finalResult);
-        cache[cacheKey] = finalResult.Items[0];
-        myCache.set("getCache", cache, cacheTTL);
-        return success({ ...finalResult.Items[0], responseFromCache: false });
-      } else {
-        return retryLoop(postId, cache, cacheKey);
-      }
-    } catch (e) {
-      return failure({ status: false, error: e });
-    }
-  } else {
-    return failure({ status: false, error: "Item not found." });
+async function findPost(slug) {
+  const post = await getPost(slug);
+  if (post) {
+    return post;
   }
+
+  const postIds = [
+    ...(await getPostIds("POST")),
+    ...(await getPostIds("PAGE")),
+  ];
+  const closestPostId = findClosestPostId(postIds, slug);
+  return closestPostId && getPost(closestPostId);
 }
 
 export async function main(event) {
-  let responseFromCache = true;
-  let cacheKey = event.pathParameters.id;
-  let cache = myCache.get("getCache") || {};
+  const slug = event.pathParameters.id;
+  const cache = myCache.get("getCache") || {};
 
-  if (event.queryStringParameters && event.queryStringParameters.clearCache) {
-    delete cache[cacheKey];
+  if (event.queryStringParameters?.clearCache) {
+    delete cache[slug];
   }
 
-  if (!cache[cacheKey]) {
-    responseFromCache = false;
-    const params = {
-      TableName: "NaadanChords",
-      Key: {
-        postId: event.pathParameters.id,
-      },
-    };
+  if (cache[slug]) {
+    return success({ ...cache[slug], responseFromCache: true });
+  }
 
-    try {
-      const result = await dynamoDbLib.call("get", params);
-      if (result.Item) {
-        let userId = result.Item.userId;
-
-        //Get full attributes of author
-        let authorAttributes = await userNameLib.getAuthorAttributes(userId);
-        result.Item.authorName = authorAttributes.authorName;
-        result.Item.userName =
-          authorAttributes.preferredUsername ?? authorAttributes.userName;
-        result.Item.authorPicture = authorAttributes.picture;
-
-        //Do not expose userId
-        delete result.Item.userId;
-
-        let finalResult = await appendRatings({ Items: [result.Item] });
-        finalResult = await appendCommentsCount(finalResult);
-        cache[cacheKey] = finalResult.Items[0];
-        myCache.set("getCache", cache, cacheTTL);
-      } else {
-        return retryGet(event.pathParameters.id, cache, cacheKey);
-      }
-    } catch (e) {
-      return failure({ status: false, error: e });
+  try {
+    const post = await findPost(slug);
+    if (!post) {
+      return notFound({ status: false, error: "Item not found." });
     }
-  }
 
-  cache = myCache.get("getCache") || {};
-  return success({ ...cache[cacheKey], responseFromCache });
+    cache[slug] = await enrichPost(post);
+    myCache.set("getCache", cache, cacheTTL);
+    return success({ ...cache[slug], responseFromCache: false });
+  } catch (e) {
+    return failure({ status: false, error: e });
+  }
 }

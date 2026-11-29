@@ -1,6 +1,7 @@
 import Fuse from "fuse.js";
 import NodeCache from "node-cache";
 import * as dynamoDbLib from "../libs/dynamodb-lib";
+import { getPostIds } from "./post-ids";
 
 const cacheTTL = 3600; // 1 hour
 const myCache = new NodeCache();
@@ -27,24 +28,7 @@ export async function fuzzySearch(query) {
   if (!myCache.get("scanResult")) {
     responseFromCache = false;
 
-    let params = {
-      TableName: "NaadanChords",
-      IndexName: "postType-updatedAt-index",
-      KeyConditionExpression: "postType = :postType",
-      ExpressionAttributeValues: {
-        ":postType": "POST",
-      },
-      ScanIndexForward: false,
-      ProjectionExpression: "postId",
-    };
-
-    let lek = "init";
-    while (lek) {
-      const data = await dynamoDbLib.call("query", params);
-      allPostIds.push(...data.Items);
-      lek = data.LastEvaluatedKey;
-      if (lek) params.ExclusiveStartKey = lek;
-    }
+    allPostIds = (await getPostIds("POST")).map((postId) => ({ postId }));
 
     const options = {
       includeScore: true,

@@ -72,6 +72,7 @@
     "@vitejs/plugin-react": "^6.0.2",
     "babel-jest": "^30.5.2",
     "jest": "^30.5.2",
+    "node-cache": "^5.1.2",
     "terser": "^5.43.1",
     "uuid": "^14.0.1",
     "vite": "^8.0.16"
