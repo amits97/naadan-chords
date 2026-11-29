@@ -374,12 +374,18 @@ export default class Posts extends Component {
     }
 
     const currentUrlSearch = urlLib.getUrlParameter("s");
-    if (currentUrlSearch && currentUrlSearch !== this.props.search) {
+    const searchChanged = prevProps.search !== this.props.search;
+
+    if (
+      !searchChanged &&
+      currentUrlSearch &&
+      currentUrlSearch !== this.props.search
+    ) {
       this.props.setSearch(currentUrlSearch);
       return;
     }
 
-    if (prevProps.search !== this.props.search) {
+    if (searchChanged) {
       //clear previous timeouts
       clearTimeout(this.searchTimeout);
 
@@ -388,10 +394,10 @@ export default class Posts extends Component {
         isLoading: true,
       });
 
-      if (this.props.search) {
-        this.props.history.push(`/?s=${this.props.search}`);
-      } else {
+      if (!this.props.search) {
         this.props.history.push("/");
+      } else if (currentUrlSearch !== this.props.search) {
+        this.props.history.push(`/?s=${this.props.search}`);
       }
 
       //500ms delay
