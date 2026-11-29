@@ -114,12 +114,7 @@ export async function main(event, context, callback) {
       }
     }
 
-    //append ratings
-    let finalResult = await appendRatings(result);
-
-    //append comments count
-    finalResult = await appendCommentsCount(result);
-
+    const finalResult = await appendCommentsCount(await appendRatings(result));
     finalResult.authorCreateDate = authorAttributes.userCreateDate;
     return finalResult;
   } catch (e) {

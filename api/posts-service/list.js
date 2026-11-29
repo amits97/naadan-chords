@@ -205,13 +205,7 @@ export async function main(event) {
         }
       }
 
-      //append ratings
-      let finalResult = await appendRatings(result);
-
-      //append comments count
-      finalResult = await appendCommentsCount(result);
-
-      cache[cacheKey] = finalResult;
+      cache[cacheKey] = await appendCommentsCount(await appendRatings(result));
       myCache.set("listCache", cache, cacheTTL);
     } catch (e) {
       return { status: false, error: e };
