@@ -8,18 +8,16 @@ import {
   Button,
 } from "react-bootstrap";
 import { Helmet } from "react-helmet";
-import {
-  confirmSignIn,
-  fetchAuthSession,
-  signIn,
-  signInWithRedirect,
-} from "aws-amplify/auth";
+import { confirmSignIn, fetchAuthSession, signIn } from "aws-amplify/auth";
 import { LinkContainer } from "react-router-bootstrap";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faFacebook } from "@fortawesome/free-brands-svg-icons";
+import { faEnvelope } from "@fortawesome/free-solid-svg-icons";
 import LoaderButton from "../components/LoaderButton";
+import LoginOptionButton from "../components/LoginOptionButton";
+import SocialProviderIcon from "../components/SocialProviderIcon";
 import SearchComponent from "../components/SearchComponent";
 import { insertUrlParam, getUrlParameter } from "../libs/url-lib";
+import { SOCIAL_PROVIDERS, startSocialLogin } from "../libs/social-login";
 import * as Styles from "./Styles";
 import "./Login.css";
 
@@ -102,10 +100,7 @@ export default class Login extends SearchComponent {
     const searchParams = new URLSearchParams(window.location.search);
     const redirect = searchParams.get("redirect") || "/";
 
-    signInWithRedirect({
-      provider,
-      customState: redirect,
-    });
+    startSocialLogin(provider, redirect);
   };
 
   renderError = () => {
@@ -207,39 +202,41 @@ export default class Login extends SearchComponent {
         </div>
         {this.renderError()}
         {!isOTPFlow && (
-          <Button
-            className="social-login"
-            onClick={() => this.handleSocialLogin("Facebook")}
-            block
-          >
-            <span className="social-icon">
-              <FontAwesomeIcon icon={faFacebook} />
-            </span>
-            Login with Facebook
-          </Button>
+          <>
+            <p className="text-muted mb-2">Continue with</p>
+            <Styles.LoginOptionGrid>
+              {SOCIAL_PROVIDERS.map((provider) => (
+                <LoginOptionButton
+                  key={provider}
+                  stacked
+                  icon={<SocialProviderIcon provider={provider} />}
+                  label={provider}
+                  onClick={() => this.handleSocialLogin(provider)}
+                />
+              ))}
+              <LoginOptionButton
+                stacked
+                icon={
+                  <FontAwesomeIcon
+                    icon={faEnvelope}
+                    style={{ width: 20, height: 20 }}
+                  />
+                }
+                label="OTP"
+                onClick={this.handleLoginWithOTP}
+              />
+            </Styles.LoginOptionGrid>
+            <div className="login-divider-container my-4">
+              <hr className="login-divider" />
+              <Styles.LoginDividerText className="text-muted">
+                OR
+              </Styles.LoginDividerText>
+            </div>
+          </>
         )}
         <form
           onSubmit={isOTPFlow ? this.handleLoginWithOTP : this.handleSubmit}
         >
-          <Styles.SignupCard className="signup-card bg-light p-2 pl-3 mt-4 mb-4">
-            New to Naadan Chords?
-            <br />
-            {isDialog ? (
-              <a
-                href="/signup"
-                target="_blank"
-                className="font-weight-bold text-primary"
-              >
-                Create an account
-              </a>
-            ) : (
-              <LinkContainer to="/signup">
-                <a href="#/" className="font-weight-bold text-primary">
-                  Create an account
-                </a>
-              </LinkContainer>
-            )}
-          </Styles.SignupCard>
           <FormGroup controlId="email">
             <FormLabel>Username or Email</FormLabel>
             <FormControl
@@ -274,12 +271,6 @@ export default class Login extends SearchComponent {
                 text="Login"
                 loadingText="Logging in…"
               />
-              <div className="login-divider-container my-4">
-                <hr className="login-divider" />
-                <Styles.LoginDividerText className="text-muted">
-                  OR
-                </Styles.LoginDividerText>
-              </div>
             </>
           )}
           {OTPSent && (
@@ -293,17 +284,17 @@ export default class Login extends SearchComponent {
               />
             </FormGroup>
           )}
-          <LoaderButton
-            block
-            type="button"
-            text="Login with OTP"
-            loadingText="Logging in…"
-            isLoading={this.state.isOTPFlow && this.state.isLoading}
-            disabled={!this.validateOTPForm()}
-            onClick={this.handleLoginWithOTP}
-          />
           {isOTPFlow && (
             <>
+              <LoaderButton
+                block
+                type="button"
+                text="Login with OTP"
+                loadingText="Logging in…"
+                isLoading={this.state.isLoading}
+                disabled={!this.validateOTPForm()}
+                onClick={this.handleLoginWithOTP}
+              />
               <Button
                 block
                 type="button"
@@ -316,6 +307,24 @@ export default class Login extends SearchComponent {
             </>
           )}
         </form>
+        <p className="text-center mt-4 mb-0">
+          New here?{" "}
+          {isDialog ? (
+            <a
+              href="/signup"
+              target="_blank"
+              className="font-weight-bold text-primary"
+            >
+              Sign up
+            </a>
+          ) : (
+            <LinkContainer to="/signup">
+              <a href="#/" className="font-weight-bold text-primary">
+                Sign up
+              </a>
+            </LinkContainer>
+          )}
+        </p>
       </div>
     );
   }

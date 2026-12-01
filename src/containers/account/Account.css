@@ -74,11 +74,6 @@
   max-width: 500px;
 }
 
-.Account .social-login {
-  overflow: auto;
-  padding-top: 8px;
-}
-
 .Account .social-icon {
   margin-top: -2px;
   float: left;

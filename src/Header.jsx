@@ -121,7 +121,7 @@ export default function Header({
       }
       const dpFragment = picture ? (
         <React.Fragment>
-          <img className="user-dp" src={picture} alt={name} />
+          <img className="user-dp avatar" src={picture} alt={name} />
           <span title={name} className="user-name">
             {name.split(" ")[0]}
           </span>

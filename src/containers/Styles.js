@@ -401,8 +401,10 @@ export const CommentAuthorName = styled.small`
   }
 `;
 
-export const SignupCard = styled.div`
-  border: 1px solid ${({ theme }) => theme.border};
+export const LoginOptionGrid = styled.div`
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
 `;
 
 export const LoginDividerText = styled.span`
@@ -558,5 +560,46 @@ export const FlexChordsCard = styled.div`
       justify-content: center;
       padding: 9px 16px;
     }
+  }
+`;
+
+export const ConnectedAccountCard = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 12px;
+  padding: 12px 16px;
+  border: 1px solid ${({ theme }) => theme.border};
+  border-radius: 8px;
+  background: ${({ theme }) => theme.backgroundLight};
+
+  .account-details {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .account-name {
+    font-weight: 600;
+  }
+
+  .account-name svg {
+    margin-left: 6px;
+    color: #28a745;
+  }
+
+  .account-hint {
+    font-size: 0.85rem;
+    color: ${({ theme }) => theme.textMuted};
+  }
+
+  .btn {
+    margin-top: 0;
+    min-height: 0;
+    padding: 0;
+    color: ${({ theme }) => theme.textMuted};
+  }
+
+  .btn:hover:not(:disabled) {
+    color: #dc3545;
   }
 `;

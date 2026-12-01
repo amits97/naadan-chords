@@ -255,6 +255,12 @@ export const GlobalStyles = createGlobalStyle`
     margin-top: 20px;
   }
 
+  .avatar {
+    aspect-ratio: 1;
+    object-fit: cover;
+    border-radius: 50%;
+  }
+
   .border {
     border: 1px solid ${({ theme }) => theme.border} !important;
   }

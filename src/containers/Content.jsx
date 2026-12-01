@@ -208,7 +208,7 @@ export default class Content extends Component {
           </Helmet>
           {posts[0].authorPicture && (
             <img
-              className="header-picture"
+              className="header-picture avatar"
               src={posts[0].authorPicture}
               alt={posts[0].userName}
             />
@@ -548,7 +548,11 @@ export default class Content extends Component {
             <LinkContainer to={`/author/${post.userName}`}>
               <a className="author-picture" href="#/" width="16" height="16">
                 {post.authorPicture ? (
-                  <img src={post.authorPicture} alt={post.authorName} />
+                  <img
+                    className="avatar"
+                    src={post.authorPicture}
+                    alt={post.authorName}
+                  />
                 ) : (
                   <FontAwesomeIcon
                     className="user-icon ml-1 mr-1"

@@ -3,8 +3,6 @@ import Skeleton, { SkeletonTheme } from "react-loading-skeleton";
 import {
   fetchAuthSession,
   sendUserAttributeVerificationCode,
-  signInWithRedirect,
-  signOut,
   updatePassword,
   updateUserAttributes,
 } from "aws-amplify/auth";
@@ -25,13 +23,13 @@ import {
   Modal,
 } from "react-bootstrap";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faFacebook } from "@fortawesome/free-brands-svg-icons";
 import {
   faPencilAlt,
   faTimes,
   faTrashAlt,
   faUpload,
   faCheck,
+  faCheckCircle,
   faClock,
 } from "@fortawesome/free-solid-svg-icons";
 import { Helmet } from "react-helmet";
@@ -39,8 +37,14 @@ import Avatar from "react-avatar-edit";
 import { LinkContainer } from "react-router-bootstrap";
 import SearchComponent from "../../components/SearchComponent";
 import LoaderButton from "../../components/LoaderButton";
+import LoginOptionButton from "../../components/LoginOptionButton";
+import SocialProviderIcon from "../../components/SocialProviderIcon";
 import { API, base64toBlob } from "../../libs/utils";
 import * as urlLib from "../../libs/url-lib";
+import {
+  SOCIAL_PROVIDERS,
+  connectSocialAccount,
+} from "../../libs/social-login";
 import VerifyEmail from "./VerifyEmail";
 import * as Styles from "../Styles";
 
@@ -525,6 +529,7 @@ export default class Account extends SearchComponent {
                 {this.props.picture && !this.state.avatarEditMode ? (
                   <div className="picture-container">
                     <img
+                      className="avatar"
                       src={`${this.props.picture}?${Date.now()}`}
                       alt="Preview"
                       width="200"
@@ -755,17 +760,13 @@ export default class Account extends SearchComponent {
     );
   };
 
-  disconnectSocialLogin = async (provider) => {
-    let { identities } = this.state;
-    let providerAttributeValue;
+  getLinkedIdentity = (provider) =>
+    (this.state.identities || []).find(
+      (identity) => identity.providerName === provider,
+    );
 
-    if (identities && identities.length > 0) {
-      identities.forEach((identity) => {
-        if (identity.providerName === provider) {
-          providerAttributeValue = identity.userId;
-        }
-      });
-    }
+  disconnectSocialLogin = async (provider) => {
+    const providerAttributeValue = this.getLinkedIdentity(provider)?.userId;
 
     try {
       await API.get(
@@ -777,11 +778,6 @@ export default class Account extends SearchComponent {
     } finally {
       window.location.reload();
     }
-  };
-
-  handleSocialLogin = async (provider) => {
-    await signOut({ global: true });
-    signInWithRedirect({ provider });
   };
 
   renderSubscriptionForm = () => {
@@ -856,70 +852,48 @@ export default class Account extends SearchComponent {
     );
   };
 
-  renderFacebookForm = () => {
-    let { identities, emailVerified } = this.state;
-    let hasFacebookLinked = false;
+  renderConnectedAccount = (provider) => (
+    <Styles.ConnectedAccountCard key={provider}>
+      <SocialProviderIcon provider={provider} size={24} />
+      <div className="account-details">
+        <div className="account-name">
+          {provider}
+          <FontAwesomeIcon icon={faCheckCircle} />
+        </div>
+        <div className="account-hint">You can login with {provider}</div>
+      </div>
+      <Button
+        variant="link"
+        disabled={!this.state.emailVerified}
+        onClick={() => this.disconnectSocialLogin(provider)}
+      >
+        Disconnect
+      </Button>
+    </Styles.ConnectedAccountCard>
+  );
 
-    if (identities && identities.length > 0) {
-      identities.forEach((identity) => {
-        if (identity.providerName === "Facebook") {
-          hasFacebookLinked = true;
-        }
-      });
-    }
-
-    if (hasFacebookLinked) {
-      return (
-        <form>
-          <div className="account-form-wrapper">
-            <p>
-              Sweet! You've already connected your account with Facebook. You
-              can login with Facebook to Naadan Chords.
-            </p>
-            <Button
-              variant="danger"
-              className="social-login"
-              onClick={() => this.disconnectSocialLogin("Facebook")}
-              block
-              disabled={!emailVerified}
-            >
-              <span className="social-icon">
-                <FontAwesomeIcon icon={faFacebook} />
-              </span>
-              Disconnect Facebook
-            </Button>
-            {!emailVerified ? (
-              <small className="text-muted">
-                Disconnect disabled as account is not linked to an email
-                verified account.
-              </small>
-            ) : null}
-          </div>
-        </form>
-      );
-    } else {
-      return (
-        <form>
-          <div className="account-form-wrapper">
-            <p>
-              Connect your Naadan Chords account with Facebook. This allows you
-              to login with Facebook to Naadan Chords.
-            </p>
-            <Button
-              className="social-login"
-              onClick={() => this.handleSocialLogin("Facebook")}
-              block
-            >
-              <span className="social-icon">
-                <FontAwesomeIcon icon={faFacebook} />
-              </span>
-              Connect with Facebook
-            </Button>
-          </div>
-        </form>
-      );
-    }
-  };
+  renderConnectedAccountsForm = () => (
+    <div className="account-form-wrapper">
+      <p>Connect a social account to login to Naadan Chords with it.</p>
+      {SOCIAL_PROVIDERS.map((provider) =>
+        this.getLinkedIdentity(provider) ? (
+          this.renderConnectedAccount(provider)
+        ) : (
+          <LoginOptionButton
+            key={provider}
+            icon={<SocialProviderIcon provider={provider} />}
+            label={`Connect with ${provider}`}
+            onClick={() => connectSocialAccount(provider)}
+          />
+        ),
+      )}
+      {!this.state.emailVerified ? (
+        <small className="text-muted">
+          Disconnect is disabled until your account has a verified email.
+        </small>
+      ) : null}
+    </div>
+  );
 
   setActiveTab = (tab) => {
     this.setState({
@@ -998,7 +972,7 @@ export default class Account extends SearchComponent {
                 </Nav.Item>
               ) : null}
               <Nav.Item>
-                <Nav.Link eventKey="facebook">FACEBOOK</Nav.Link>
+                <Nav.Link eventKey="connections">CONNECTED ACCOUNTS</Nav.Link>
               </Nav.Item>
               <Nav.Item>
                 <Nav.Link eventKey="subscription">SUBSCRIPTION</Nav.Link>
@@ -1013,8 +987,8 @@ export default class Account extends SearchComponent {
               <Tab.Pane eventKey="password">
                 {this.renderPasswordForm()}
               </Tab.Pane>
-              <Tab.Pane eventKey="facebook">
-                {this.renderFacebookForm()}
+              <Tab.Pane eventKey="connections">
+                {this.renderConnectedAccountsForm()}
               </Tab.Pane>
               <Tab.Pane eventKey="subscription">
                 {this.renderSubscriptionForm()}

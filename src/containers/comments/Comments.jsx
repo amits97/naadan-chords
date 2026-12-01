@@ -318,7 +318,7 @@ export default class Comments extends Component {
     return (
       <div className="pic-col">
         {picture ? (
-          <img className="author-pic" alt={name} src={picture} />
+          <img className="author-pic avatar" alt={name} src={picture} />
         ) : (
           <p className="text-muted">
             <FontAwesomeIcon

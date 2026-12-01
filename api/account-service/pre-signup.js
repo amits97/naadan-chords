@@ -3,116 +3,156 @@ import {
   AdminCreateUserCommand,
   AdminSetUserPasswordCommand,
   AdminLinkProviderForUserCommand,
+  AdminUpdateUserAttributesCommand,
   ListUsersCommand,
 } from "@aws-sdk/client-cognito-identity-provider";
 import config from "../config";
 import { generatePassword } from "../libs/utils";
+import { parseFederatedUsername } from "../libs/username-lib";
+import { sendWelcomeEmail } from "../libs/email-lib";
+import { importAvatar } from "../libs/avatar-lib";
 
-async function createNativeAccountAndLink(cognito, context, event) {
-  if (event.request.userAttributes.hasOwnProperty("email")) {
-    const generatedUsername = event.request.userAttributes.email.split("@")[0];
+const IDP_PICTURE_ATTRIBUTE = "custom:idp_picture";
+const AVATAR_SIZE = 400;
+const GOOGLE_PHOTO_SIZE = /=s\d+-c$/;
+const USER_POOL_ID = config.cognito.USER_POOL_ID;
 
-    const params = {
-      UserPoolId: config.cognito.USER_POOL_ID,
+const cognito = new CognitoIdentityProviderClient({
+  region: config.cognito.REGION,
+});
+
+const logError = (message) => (err) => console.error(message, err);
+
+const getAttribute = (user, name) =>
+  user.Attributes?.find((attribute) => attribute.Name === name)?.Value;
+
+async function findNativeUser(email) {
+  const { Users } = await cognito.send(
+    new ListUsersCommand({
+      UserPoolId: USER_POOL_ID,
+      Filter: 'email = "' + email + '"',
+    })
+  );
+
+  return Users?.find((user) => user.UserStatus !== "EXTERNAL_PROVIDER");
+}
+
+async function createNativeUser(email) {
+  const username = email.split("@")[0];
+
+  await cognito.send(
+    new AdminCreateUserCommand({
+      UserPoolId: USER_POOL_ID,
       DesiredDeliveryMediums: [],
       MessageAction: "SUPPRESS",
-      Username: generatedUsername,
+      Username: username,
       UserAttributes: [
-        {
-          Name: "email",
-          Value: event.request.userAttributes.email,
-        },
-        {
-          Name: "name",
-          Value: generatedUsername,
-        },
+        { Name: "email", Value: email },
+        { Name: "name", Value: username },
       ],
-    };
+    })
+  );
 
-    try {
-      await cognito.send(new AdminCreateUserCommand(params));
+  await cognito.send(
+    new AdminSetUserPasswordCommand({
+      UserPoolId: USER_POOL_ID,
+      Password: generatePassword(),
+      Username: username,
+      Permanent: true,
+    })
+  );
 
-      let confirmParams = {
-        UserPoolId: config.cognito.USER_POOL_ID,
-        Password: generatePassword(),
-        Username: generatedUsername,
-        Permanent: true,
-      };
-      await cognito.send(new AdminSetUserPasswordCommand(confirmParams));
+  return username;
+}
 
-      let mergeParams = {
-        DestinationUser: {
-          ProviderAttributeValue: generatedUsername,
-          ProviderName: "Cognito",
-        },
-        SourceUser: {
-          ProviderAttributeName: "Cognito_Subject",
-          ProviderAttributeValue: event.userName.split("_")[1],
-          ProviderName: "Facebook",
-        },
-        UserPoolId: config.cognito.USER_POOL_ID,
-      };
-      await cognito.send(new AdminLinkProviderForUserCommand(mergeParams));
+function linkFederatedUser(destinationUsername, federatedUsername) {
+  const { providerName, providerUserId } =
+    parseFederatedUsername(federatedUsername);
 
-      event.response.autoConfirmUser = true;
-      context.done(null, event);
-    } catch (err) {
-      context.done(null, event);
-    }
-  } else {
-    context.done(null, event);
+  return cognito.send(
+    new AdminLinkProviderForUserCommand({
+      DestinationUser: {
+        ProviderAttributeValue: destinationUsername,
+        ProviderName: "Cognito",
+      },
+      SourceUser: {
+        ProviderAttributeName: "Cognito_Subject",
+        ProviderAttributeValue: providerUserId,
+        ProviderName: providerName,
+      },
+      UserPoolId: USER_POOL_ID,
+    })
+  );
+}
+
+const withAvatarSize = (imageUrl) =>
+  imageUrl.replace(GOOGLE_PHOTO_SIZE, `=s${AVATAR_SIZE}-c`);
+
+async function importProfilePicture(username, avatarName, imageUrl) {
+  const picture = await importAvatar(avatarName, withAvatarSize(imageUrl));
+
+  await cognito.send(
+    new AdminUpdateUserAttributesCommand({
+      UserPoolId: USER_POOL_ID,
+      Username: username,
+      UserAttributes: [{ Name: "picture", Value: picture }],
+    })
+  );
+}
+
+async function linkExistingUser(event, nativeUser, idpPicture) {
+  await linkFederatedUser(nativeUser.Username, event.userName);
+
+  if (idpPicture && !getAttribute(nativeUser, "picture")) {
+    const avatarName =
+      getAttribute(nativeUser, "preferred_username") ?? nativeUser.Username;
+
+    await importProfilePicture(
+      nativeUser.Username,
+      avatarName,
+      idpPicture
+    ).catch(logError("Profile picture import failed"));
   }
 }
 
-exports.handler = (event, context) => {
-  try {
-    const cognito = new CognitoIdentityProviderClient({
-      region: config.cognito.REGION,
-    });
+async function createAndLinkUser(event, email, name, idpPicture) {
+  const username = await createNativeUser(email);
+  await linkFederatedUser(username, event.userName);
+  event.response.autoConfirmUser = true;
 
-    if (event.triggerSource.includes("ExternalProvider")) {
-      // Social login
-      let params = {
-        UserPoolId: config.cognito.USER_POOL_ID,
-        AttributesToGet: ["sub", "email"],
-        Filter: 'email = "' + event.request.userAttributes.email + '"',
-      };
+  await Promise.all([
+    sendWelcomeEmail(name ?? username, email).catch(
+      logError("Welcome email failed")
+    ),
+    idpPicture &&
+      importProfilePicture(username, username, idpPicture).catch(
+        logError("Profile picture import failed")
+      ),
+  ]);
+}
 
-      cognito
-        .send(new ListUsersCommand(params))
-        .then((data) => {
-          if (data != null && data.Users != null && data.Users[0] != null) {
-            let mergeParams = {
-              DestinationUser: {
-                ProviderAttributeValue: data.Users[0].Username,
-                ProviderName: "Cognito",
-              },
-              SourceUser: {
-                ProviderAttributeName: "Cognito_Subject",
-                ProviderAttributeValue: event.userName.split("_")[1],
-                ProviderName: "Facebook",
-              },
-              UserPoolId: config.cognito.USER_POOL_ID,
-            };
-            return cognito
-              .send(new AdminLinkProviderForUserCommand(mergeParams))
-              .then(() => {
-                context.done(null, event);
-              });
-          } else {
-            return createNativeAccountAndLink(cognito, context, event);
-          }
-        })
-        .catch((err) => {
-          event.listUsersError = err;
-          context.done(null, event);
-        });
-    } else {
-      // Normal native account signup. No need to do anything
-      context.done(null, event);
-    }
-  } catch (e) {
-    event.error = e;
-    context.done(null, event);
+exports.handler = async (event) => {
+  const {
+    email,
+    name,
+    [IDP_PICTURE_ATTRIBUTE]: idpPicture,
+  } = event.request.userAttributes;
+
+  if (!event.triggerSource.includes("ExternalProvider") || !email) {
+    return event;
   }
+
+  try {
+    const nativeUser = await findNativeUser(email);
+
+    if (nativeUser) {
+      await linkExistingUser(event, nativeUser, idpPicture);
+    } else {
+      await createAndLinkUser(event, email, name, idpPicture);
+    }
+  } catch (err) {
+    logError("Linking federated user failed")(err);
+  }
+
+  return event;
 };

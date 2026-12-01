@@ -116,7 +116,33 @@ export async function getAdminUsers() {
   return userResults.Users;
 }
 
-export async function syncRewriteFacebookUsername(email, callback, error) {
+const FEDERATED_PROVIDERS = ["Google", "Facebook"];
+
+export function parseFederatedUsername(username) {
+  const separatorIndex = username.indexOf("_");
+  const providerName = username.slice(0, separatorIndex);
+
+  if (separatorIndex === -1 || !FEDERATED_PROVIDERS.includes(providerName)) {
+    return null;
+  }
+
+  return { providerName, providerUserId: username.slice(separatorIndex + 1) };
+}
+
+async function getAvailableUsername(cognito, ListUsersCommand, email, suffix) {
+  const username = email.split("@")[0];
+  const { Users } = await cognito.send(
+    new ListUsersCommand({
+      UserPoolId: config.cognito.USER_POOL_ID,
+      AttributesToGet: ["sub"],
+      Filter: 'username="' + username + '"',
+    })
+  );
+
+  return Users && Users.length > 0 ? `${username}_${suffix}` : username;
+}
+
+export async function syncRewriteFederatedUsername(email, callback, error) {
   const {
     CognitoIdentityProviderClient,
     ListUsersCommand,
@@ -124,110 +150,39 @@ export async function syncRewriteFacebookUsername(email, callback, error) {
   } = await import("@aws-sdk/client-cognito-identity-provider");
   const cognito = new CognitoIdentityProviderClient({ region: "ap-south-1" });
 
-  let allUsersWithEmailParams = {
-    UserPoolId: config.cognito.USER_POOL_ID,
-    AttributesToGet: ["email"],
-    Filter: 'email = "' + email + '"',
-  };
-
   try {
-    let data = await cognito.send(
-      new ListUsersCommand(allUsersWithEmailParams)
+    const { Users } = await cognito.send(
+      new ListUsersCommand({
+        UserPoolId: config.cognito.USER_POOL_ID,
+        AttributesToGet: ["email"],
+        Filter: 'email = "' + email + '"',
+      })
     );
-    if (data != null && data.Users != null) {
-      if (data.Users.length === 1) {
-        let user = data.Users[0];
-        if (user.UserStatus === "EXTERNAL_PROVIDER") {
-          allUsersWithEmailParams.AttributesToGet = [
-            "email",
-            "preferred_username",
-          ];
-          try {
-            let data = await cognito.send(
-              new ListUsersCommand(allUsersWithEmailParams)
-            );
-            if (user.Username.includes("Facebook_")) {
-              let newUsername = email.split("@")[0];
+    const user = Users && Users.length === 1 ? Users[0] : null;
+    const federatedIdentity =
+      user?.UserStatus === "EXTERNAL_PROVIDER" &&
+      parseFederatedUsername(user.Username);
 
-              let dupUserParams = {
-                UserPoolId: config.cognito.USER_POOL_ID,
-                AttributesToGet: ["sub"],
-                Filter: 'username="' + newUsername + '"',
-              };
+    if (federatedIdentity) {
+      const preferredUsername = await getAvailableUsername(
+        cognito,
+        ListUsersCommand,
+        email,
+        federatedIdentity.providerUserId
+      );
 
-              let dupData = await cognito.send(
-                new ListUsersCommand(dupUserParams)
-              );
-              if (dupData.Users && dupData.Users.length > 0) {
-                newUsername = newUsername + "_" + user.Username.split("_")[1];
-              }
-
-              // Fix ugly Facebook_ username
-              var params = {
-                UserAttributes: [
-                  {
-                    Name: "preferred_username",
-                    Value: newUsername,
-                  },
-                ],
-                UserPoolId: config.cognito.USER_POOL_ID,
-                Username: user.Username,
-              };
-
-              await cognito.send(new AdminUpdateUserAttributesCommand(params));
-              callback();
-            } else {
-              callback();
-            }
-          } catch (err) {
-            // Preferred_username attribute does not exist
-            if (user.Username.includes("Facebook_")) {
-              let newUsername = email.split("@")[0];
-
-              let dupUserParams = {
-                UserPoolId: config.cognito.USER_POOL_ID,
-                AttributesToGet: ["sub"],
-                Filter: 'username="' + newUsername + '"',
-              };
-
-              try {
-                let dupData = await cognito.send(
-                  new ListUsersCommand(dupUserParams)
-                );
-                if (dupData.Users && dupData.Users.length > 0) {
-                  newUsername = newUsername + "_" + user.Username.split("_")[1];
-                }
-              } catch (e) {
-                // continue
-              }
-
-              // Fix ugly Facebook_ username
-              var params = {
-                UserAttributes: [
-                  {
-                    Name: "preferred_username",
-                    Value: newUsername,
-                  },
-                ],
-                UserPoolId: config.cognito.USER_POOL_ID,
-                Username: user.Username,
-              };
-
-              await cognito.send(new AdminUpdateUserAttributesCommand(params));
-              callback();
-            } else {
-              callback();
-            }
-          }
-        } else {
-          callback();
-        }
-      } else {
-        callback();
-      }
-    } else {
-      callback();
+      await cognito.send(
+        new AdminUpdateUserAttributesCommand({
+          UserAttributes: [
+            { Name: "preferred_username", Value: preferredUsername },
+          ],
+          UserPoolId: config.cognito.USER_POOL_ID,
+          Username: user.Username,
+        })
+      );
     }
+
+    callback();
   } catch (err) {
     error(err);
   }

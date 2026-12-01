@@ -4,7 +4,7 @@ import {
   AdminUpdateUserAttributesCommand,
 } from "@aws-sdk/client-cognito-identity-provider";
 import config from "../config";
-import { syncRewriteFacebookUsername } from "../libs/username-lib";
+import { syncRewriteFederatedUsername } from "../libs/username-lib";
 
 exports.handler = (event, context, callback) => {
   try {
@@ -98,25 +98,25 @@ exports.handler = (event, context, callback) => {
                       }
                     })
                     .then(() => {
-                      syncRewriteFacebookUsername(
+                      syncRewriteFederatedUsername(
                         email,
                         () => {
                           callback(null, event);
                         },
                         (err) => {
-                          event.syncRewriteFacebookUsernameError = err;
+                          console.error("Username rewrite failed", err);
                           callback(null, event);
                         }
                       );
                     })
                     .catch((err) => {
-                      syncRewriteFacebookUsername(
+                      syncRewriteFederatedUsername(
                         email,
                         () => {
                           callback(null, event);
                         },
                         (err) => {
-                          event.syncRewriteFacebookUsernameError = err;
+                          console.error("Username rewrite failed", err);
                           callback(null, event);
                         }
                       );
@@ -131,11 +131,11 @@ exports.handler = (event, context, callback) => {
         }
       })
       .catch((err) => {
-        event.listUsersError = err;
+        console.error("Listing users failed", err);
         callback(null, event);
       });
   } catch (e) {
-    event.error = e;
+    console.error("Post-authentication trigger failed", e);
     callback(null, event);
   }
 };

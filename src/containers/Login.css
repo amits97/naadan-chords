@@ -4,25 +4,8 @@
   max-width: 320px;
 }
 
-.Login .social-login {
-  overflow: auto;
-  padding-top: 8px;
-}
-
-.Login .social-icon {
-  margin-top: -4px;
-  float: left;
-  height: 20px;
-  font-size: 20px;
-}
-
 .Login.isDialog {
   padding-top: 0;
-}
-
-.Login .signup-card {
-  padding-left: 15px;
-  border-radius: 8px;
 }
 
 .Login .login-divider-container {

@@ -4,7 +4,6 @@ import {
   fetchAuthSession,
   fetchUserAttributes,
   getCurrentUser,
-  signInWithRedirect,
   signOut,
 } from "aws-amplify/auth";
 import { Hub } from "aws-amplify/utils";
@@ -15,6 +14,12 @@ import { ThemeProvider } from "styled-components";
 import { GlobalStyles } from "./components/GlobalStyles";
 import { lightTheme, darkTheme } from "./components/Themes";
 import { getUrlParameter } from "./libs/url-lib";
+import {
+  getLastSocialProvider,
+  hasPendingSocialConnect,
+  resumeSocialConnect,
+  startSocialLogin,
+} from "./libs/social-login";
 import * as subscriptionLib from "./libs/subscription-lib";
 import Routes from "./Routes";
 import Footer from "./containers/Footer";
@@ -31,6 +36,7 @@ class App extends Component {
       navExpanded: false,
       isAuthenticated: false,
       isAuthenticating: true,
+      isConnectingSocialAccount: hasPendingSocialConnect(),
       search: "",
       userName: "",
       preferredUsername: "",
@@ -188,18 +194,19 @@ class App extends Component {
   };
 
   async componentDidMount() {
+    resumeSocialConnect();
+
     const loginError = getUrlParameter("error_description");
     const darkThemeMq = window.matchMedia("(prefers-color-scheme: dark)");
 
     if (loginError.indexOf("Already found an entry for username") !== -1) {
       // TODO: Known issue with Cognito merging accounts. Ugly! Clean up if possible.
-      signInWithRedirect({ provider: "Facebook" });
+      startSocialLogin(getLastSocialProvider());
     }
 
     if (loginError.indexOf("attributes required: [email]") !== -1) {
       this.setState({
-        loginError:
-          "The email field was not returned. This may be because the email was missing, invalid or hasn't been confirmed with Facebook.",
+        loginError: `The email field was not returned. This may be because the email was missing, invalid or hasn't been confirmed with ${getLastSocialProvider()}.`,
       });
     }
 
@@ -267,7 +274,7 @@ class App extends Component {
             !sessionStorage.getItem("oauth_retry")
           ) {
             sessionStorage.setItem("oauth_retry", "true");
-            signInWithRedirect({ provider: "Facebook" });
+            startSocialLogin(getLastSocialProvider());
           } else {
             if (typeof sessionStorage !== "undefined") {
               sessionStorage.removeItem("oauth_retry");
@@ -403,7 +410,10 @@ class App extends Component {
               <React.Fragment>
                 <Modal
                   style={{ top: "20px" }}
-                  show={!!getUrlParameter("code") || false}
+                  show={
+                    !!getUrlParameter("code") ||
+                    this.state.isConnectingSocialAccount
+                  }
                 >
                   <Modal.Body>
                     <span className="loading-modal-contents">

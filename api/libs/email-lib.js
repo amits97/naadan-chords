@@ -394,38 +394,13 @@ export async function sendEmail(
   return result;
 }
 
-export function syncSendEmail(title, message, textMessage, emailId, callback) {
-  const { SESClient, SendEmailCommand } = require("@aws-sdk/client-ses");
-  const client = new SESClient({ region: "us-east-1" });
+export function sendWelcomeEmail(name, email) {
+  const title = "Naadan Chords - Congratulations on your new account";
+  const message = `
+    <p>Hey ${name},</p>
+    <p>We are writing to let you know that your account has been created. Congratulations on your new Naadan Chords account.</p>
+    <p>Thanks for signing up!</p>
+  `;
 
-  const emailBody = getEmailBody(title, message);
-
-  const emailParams = {
-    Source: "Naadan Chords <admin@naadanchords.com>", // SES SENDING EMAIL
-    ReplyToAddresses: ["naadanchords@gmail.com"],
-    Destination: {
-      ToAddresses: Array.isArray(emailId) ? emailId : [emailId], // SES RECEIVING EMAIL
-    },
-    Message: {
-      Body: {
-        Html: {
-          Charset: "UTF-8",
-          Data: emailBody,
-        },
-        Text: {
-          Charset: "UTF-8",
-          Data: textMessage,
-        },
-      },
-      Subject: {
-        Charset: "UTF-8",
-        Data: title,
-      },
-    },
-  };
-
-  const command = new SendEmailCommand(emailParams);
-  const result = client.send(command).then(() => callback("Email sent"));
-
-  return result;
+  return sendEmail(title, message, title, email);
 }

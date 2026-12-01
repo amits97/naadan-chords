@@ -1,24 +1,16 @@
 import * as emailLib from "../libs/email-lib";
-import { syncRewriteFacebookUsername } from "../libs/username-lib";
+import { syncRewriteFederatedUsername } from "../libs/username-lib";
 
 exports.handler = (event, context, callback) => {
   try {
     if (event.triggerSource === "PostConfirmation_ConfirmSignUp") {
-      let email = event.request.userAttributes.email;
-  
-      const title = `Naadan Chords - Congratulations on your new account`;
-      const message = `
-        <p>Hey ${event.request.userAttributes.name},</p>
-        <p>We are writing to let you know that your account has been created. Congratulations on your new Naadan Chords account.</p>
-        <p>Thanks for signing up!</p>
-      `;
-      const textMessage = `Naadan Chords - Congratulations on your new account`;
+      const { name, email } = event.request.userAttributes;
 
-      emailLib.syncSendEmail(title, message, textMessage, email, function(status) {
-        syncRewriteFacebookUsername(email, () => {
+      emailLib.sendWelcomeEmail(name, email).finally(() => {
+        syncRewriteFederatedUsername(email, () => {
           callback(null, event);
         }, (err) => {
-          event.syncRewriteFacebookUsernameError = err;
+          console.error("Username rewrite failed", err);
           callback(null, event);
         });
       });
@@ -26,7 +18,7 @@ exports.handler = (event, context, callback) => {
       context.done(null, event);
     }
   } catch (e) {
-    event.error = e;
+    console.error("Post-confirmation trigger failed", e);
     context.done(null,event);
   }
 }
