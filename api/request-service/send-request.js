@@ -1,6 +1,7 @@
 import * as emailLib from "../libs/email-lib";
 import * as usernameLib from "../libs/username-lib";
 import { success, failure } from "../libs/response-lib";
+import { escapeHtml } from "../libs/utils";
 
 export async function main(event) {
   // Request body is passed in as a JSON encoded string in 'event.body'
@@ -13,8 +14,8 @@ export async function main(event) {
     const title = `Naadan Chords - Song Request`;
     const message = `
       <p>Hey,</p>
-      <p>${data.name} just submitted a new song request.</p>
-      <p>The message: <b>${data.message}</b></p>
+      <p>${escapeHtml(data.name)} just submitted a new song request.</p>
+      <p>The message: <b>${escapeHtml(data.message)}</b></p>
       <p>Thanks for being an Admin!</p>
     `;
     const textMessage = `Naadan Chords - New song request from ${data.name}`;
