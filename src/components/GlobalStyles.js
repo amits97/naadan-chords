@@ -271,19 +271,19 @@ export const GlobalStyles = createGlobalStyle`
 
   .form-control,
   textarea {
-    background: ${({ theme }) => theme.body};
+    background-color: ${({ theme }) => theme.body};
     border: 1px solid ${({ theme }) => theme.border};
     color: ${({ theme }) => theme.text};
 
     :focus {
-      background: ${({ theme }) => theme.body};
+      background-color: ${({ theme }) => theme.body};
       color: ${({ theme }) => theme.text};
     }
   }
 
   .form-control:disabled,
   .form-control[readonly] {
-    background: ${({ theme }) => theme.disabledInput};
+    background-color: ${({ theme }) => theme.disabledInput};
   }
 
   .list-group-item {
