@@ -4,6 +4,7 @@ import * as dynamoDbLib from "../libs/dynamodb-lib";
 import * as userNameLib from "../libs/username-lib";
 import * as emailLib from "../libs/email-lib";
 import { success, failure } from "../libs/response-lib";
+import { escapeHtml } from "../libs/utils";
 
 async function fetchPostDetails(postId) {
   let item;
@@ -59,7 +60,7 @@ async function sendEmailToParentCommentAuthor(parentComment, comment, sub) {
             const message = `
               <p>Hey,</p>
               <p>Someone just replied to your comment on the post <a href="https://www.naadanchords.com/${post.postId}">${post.title}</a>.</p>
-              <p>The reply: <b>${comment.content}</b></p>
+              <p>The reply: <b>${escapeHtml(comment.content)}</b></p>
             `;
             const textMessage = `New reply on your comment on ${post.title}\n\nReply: ${comment.content}`;
 
@@ -88,7 +89,7 @@ async function sendEmailToAuthor(postId, comment) {
     const message = `
       <p>Hey,</p>
       <p>Someone just commented on your post <a href="https://www.naadanchords.com/${post.postId}">${post.title}</a>.</p>
-      <p>The comment: <b>${comment}</b></p>
+      <p>The comment: <b>${escapeHtml(comment)}</b></p>
     `;
     const textMessage = `New comment on your post ${post.title}\n\nComment: ${comment}`;
 

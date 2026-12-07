@@ -20,7 +20,7 @@ import {
 import { faHeart } from "@fortawesome/free-regular-svg-icons";
 import TextareaAutosize from "react-autosize-textarea/lib";
 import LoaderButton from "../../components/LoaderButton";
-import { API, parseLinksToHtml } from "../../libs/utils";
+import { API, escapeHtml, parseLinksToHtml } from "../../libs/utils";
 import * as Styles from "../Styles";
 import "./Comments.css";
 
@@ -474,7 +474,7 @@ export default class Comments extends Component {
               ) : (
                 <p
                   dangerouslySetInnerHTML={{
-                    __html: parseLinksToHtml(comment.content),
+                    __html: parseLinksToHtml(escapeHtml(comment.content)),
                   }}
                 ></p>
               )}

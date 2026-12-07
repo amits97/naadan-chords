@@ -160,11 +160,23 @@ export function base64toBlob(b64Data, contentType = "", sliceSize = 512) {
   return blob;
 }
 
+const URL_REGEX = /(?<!["'=>])https?:\/\/[^\s<]*[^\s<.,!?)]/gi;
+
 export function parseLinksToHtml(content) {
-  const urlRegex = /^[^"]?(https?:\/\/[^\s]+)/gim;
-  return content.replace(urlRegex, (match, p1) => {
-    return `<a href="${p1}" target="_blank">${p1}</a>`;
-  });
+  return content.replace(
+    URL_REGEX,
+    (url) =>
+      `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`,
+  );
+}
+
+export function escapeHtml(text) {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 export function generateDelayPromise(timeout, callback) {
