@@ -67,6 +67,13 @@ export function querystring(name, url = window.location.href) {
   return decodeURIComponent(results[2].replace(/\+/g, " "));
 }
 
+export function parseFlexChordsId(input) {
+  const match = (input || "").match(
+    /flexchords\.com\/chords\/(?:[^/?#]*-)?([a-zA-Z0-9_-]{11})(?:[/?#]|$)/i
+  );
+  return match ? match[1] : parseYoutubeId(input);
+}
+
 export function parseYoutubeId(input) {
   const trimmed = (input || "").trim();
   if (!trimmed) {

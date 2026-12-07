@@ -4,6 +4,7 @@ import { LinkContainer } from "react-router-bootstrap";
 import { Tab, Nav } from "react-bootstrap";
 import { getNthOccurenceIndex, parseLinksToHtml, slugify } from "../libs/utils";
 import YouTubeEmbed from "../components/YouTubeEmbed";
+import FlexChordsPlayAlong from "../components/FlexChordsPlayAlong";
 import ChordControls from "./ChordControls";
 import ChordsPopup from "./ChordsPopup";
 import * as urlLib from "../libs/url-lib";
@@ -694,11 +695,12 @@ export default class ContentParser extends Component {
     let leadTabs = this.props.post.leadTabs
       ? this.stripHtml(this.props.post.leadTabs)
       : "";
-    let { youtubeId } = this.props.post;
+    let { youtubeId, flexChordsId } = this.props.post;
 
     return (
       <div className="ContentParser">
         {this.renderSongMeta()}
+        {flexChordsId && <FlexChordsPlayAlong videoId={flexChordsId} />}
         <Styles.ContentParserContainer activeTab={this.state.activeTab}>
           {this.renderTabs(leadTabs, youtubeId)}
         </Styles.ContentParserContainer>

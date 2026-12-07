@@ -32,6 +32,7 @@ import PromptWrapper from "../../components/PromptWrapper";
 import * as inputSelectionLib from "../../libs/input-selection-lib";
 import {
   API,
+  parseFlexChordsId,
   parseYoutubeId,
   safeStringNullOrEmpty,
   slugify,
@@ -39,6 +40,11 @@ import {
 import EditorPanel from "./EditorPanel";
 import ContentParser from "../ContentParser";
 import "./Editor.css";
+
+const fieldParsers = {
+  youtubeId: parseYoutubeId,
+  flexChordsId: parseFlexChordsId,
+};
 
 export default class Editor extends Component {
   constructor(props) {
@@ -69,6 +75,7 @@ export default class Editor extends Component {
       content: null,
       leadTabs: null,
       youtubeId: null,
+      flexChordsId: null,
       postType: "POST",
       authorName: null,
       userId: null,
@@ -190,10 +197,8 @@ export default class Editor extends Component {
   };
 
   handleChange = (event) => {
-    let value = event.target.value;
-    if (event.target.id === "youtubeId") {
-      value = parseYoutubeId(value);
-    }
+    const parse = fieldParsers[event.target.id];
+    const value = parse ? parse(event.target.value) : event.target.value;
 
     this.setState({
       [event.target.id]: value,
@@ -283,6 +288,7 @@ export default class Editor extends Component {
       content: this.state.content,
       leadTabs: this.state.leadTabs,
       youtubeId: this.state.youtubeId,
+      flexChordsId: this.state.flexChordsId,
     };
 
     if (isAdmin && addUserId) {
@@ -487,6 +493,7 @@ export default class Editor extends Component {
           content: post.content,
           leadTabs: post.leadTabs,
           youtubeId: post.youtubeId,
+          flexChordsId: post.flexChordsId,
           status: post.status,
           postType: post.postType,
           authorName: post.authorName ? post.authorName : null,
@@ -1024,7 +1031,7 @@ export default class Editor extends Component {
         </div>
       );
     } else {
-      let { isViewMode } = this.props;
+      let { isViewMode, isAdmin } = this.props;
       return (
         <Tabs defaultActiveKey="chords">
           <Tab eventKey="chords" title="CHORDS">
@@ -1079,6 +1086,18 @@ export default class Editor extends Component {
                 value={this.state.youtubeId ? this.state.youtubeId : ""}
                 readOnly={isViewMode}
               />
+              {isAdmin && (
+                <Form.Control
+                  autoComplete="off"
+                  type="text"
+                  id="flexChordsId"
+                  className="mt-3"
+                  placeholder="FlexChords song URL or video ID  (Optional)"
+                  onChange={this.handleChange}
+                  value={this.state.flexChordsId || ""}
+                  readOnly={isViewMode}
+                />
+              )}
             </div>
           </Tab>
         </Tabs>

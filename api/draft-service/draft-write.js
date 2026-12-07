@@ -38,6 +38,7 @@ export async function main(event, context, callback) {
       content: data.content,
       leadTabs: data.leadTabs || null,
       youtubeId: data.youtubeId || null,
+      flexChordsId: data.flexChordsId || null,
       postType: data.postType || "POST",
       chordPreferences: data.chordPreferences || null,
       createdAt: Date.now(),
@@ -56,7 +57,7 @@ export async function main(event, context, callback) {
           postId: slugify(data.title),
         },
         UpdateExpression:
-          "SET title = :title, song = :song, album = :album, singers = :singers, lyrics = :lyrics, music = :music, category = :category, image = :image, scale = :scale, tempo = :tempo, timeSignature = :timeSignature, capo = :capo, content = :content, leadTabs = :leadTabs, youtubeId = :youtubeId, postType = :postType, chordPreferences = :chordPreferences",
+          "SET title = :title, song = :song, album = :album, singers = :singers, lyrics = :lyrics, music = :music, category = :category, image = :image, scale = :scale, tempo = :tempo, timeSignature = :timeSignature, capo = :capo, content = :content, leadTabs = :leadTabs, youtubeId = :youtubeId, flexChordsId = :flexChordsId, postType = :postType, chordPreferences = :chordPreferences",
         ExpressionAttributeValues: {
           ":title": data.title || null,
           ":song": data.song || null,
@@ -74,6 +75,7 @@ export async function main(event, context, callback) {
           ":content": data.content || null,
           ":leadTabs": data.leadTabs || null,
           ":youtubeId": data.youtubeId || null,
+          ":flexChordsId": data.flexChordsId || null,
           ":postType": data.postType || "POST",
           ":chordPreferences": data.chordPreferences || null,
         },

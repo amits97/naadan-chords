@@ -417,6 +417,48 @@ export const LoginDividerText = styled.span`
   text-align: center;
 `;
 
+export const FlexChordsStrip = styled.a`
+  &&& {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 1.25rem;
+    padding: 8px 14px;
+    border: 1px solid ${({ theme }) => theme.border};
+    border-radius: 10px;
+    background: ${({ theme }) => theme.backgroundLight};
+    color: ${({ theme }) => theme.text};
+    font-family: "Poppins", "Helvetica Neue", sans-serif;
+    font-size: 0.92rem;
+    text-decoration: none;
+    transition: border-color 0.15s ease;
+
+    &:hover {
+      border-color: #ea580c;
+
+      .flex-chords-strip-arrow {
+        transform: translateX(3px);
+      }
+    }
+  }
+
+  img {
+    border-radius: 5px;
+    flex-shrink: 0;
+  }
+
+  strong {
+    color: #ea580c;
+  }
+
+  .flex-chords-strip-arrow {
+    margin-left: auto;
+    color: #ea580c;
+    font-weight: 600;
+    transition: transform 0.15s ease;
+  }
+`;
+
 export const FlexChordsCard = styled.div`
   border: 1px solid ${({ theme }) => theme.border};
   background: ${({ theme }) => theme.backgroundLight};

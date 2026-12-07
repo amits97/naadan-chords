@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { LinkContainer } from "react-router-bootstrap";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faExternalLinkAlt } from "@fortawesome/free-solid-svg-icons";
-import ReactGA from "react-ga4";
+import { flexChordsUrl, trackFlexChordsClick } from "../libs/flexchords";
 import packageDetails from "../../package.json";
 import logo from "../logo.svg";
 import * as Styles from "./Styles";
@@ -166,19 +166,8 @@ export default class Footer extends Component {
                       <a
                         target="_blank"
                         rel="noopener noreferrer"
-                        href="https://www.flexchords.com?utm_source=naadanchords&utm_medium=footer&utm_campaign=promotion"
-                        onClick={() => {
-                          if (window.gtag) {
-                            window.gtag("event", "flex_chords_click", {
-                              location: "footer",
-                            });
-                          }
-                          ReactGA.event({
-                            category: "Outbound",
-                            action: "Click",
-                            label: "FlexChords Footer",
-                          });
-                        }}
+                        href={flexChordsUrl("/", "footer")}
+                        onClick={() => trackFlexChordsClick("footer", "Footer")}
                       >
                         FlexChords <span className="footer-tag">AI</span>{" "}
                         <FontAwesomeIcon

@@ -88,6 +88,7 @@ export async function main(event, context, callback) {
       content: data.content,
       leadTabs: data.leadTabs || null,
       youtubeId: data.youtubeId || null,
+      flexChordsId: data.flexChordsId || null,
       postType: data.postType || "POST",
       chordPreferences: data.chordPreferences || null,
       createdAt: Date.now(),

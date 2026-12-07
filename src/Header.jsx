@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { LinkContainer } from "react-router-bootstrap";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { Navbar, Nav, Form, NavDropdown } from "react-bootstrap";
-import ReactGA from "react-ga4";
+import { flexChordsUrl, trackFlexChordsClick } from "./libs/flexchords";
 import {
   faTimes,
   faSearch,
@@ -261,22 +261,13 @@ export default function Header({
                 </a>
               </LinkContainer>
               <a
-                href="https://www.flexchords.com?utm_source=naadanchords&utm_medium=header_nav&utm_campaign=promotion"
+                href={flexChordsUrl("/", "header_nav")}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="nav-link flex-chords-nav-link"
                 onClick={() => {
                   closeNav();
-                  if (window.gtag) {
-                    window.gtag("event", "flex_chords_click", {
-                      location: "header_nav",
-                    });
-                  }
-                  ReactGA.event({
-                    category: "Outbound",
-                    action: "Click",
-                    label: "FlexChords Header",
-                  });
+                  trackFlexChordsClick("header_nav", "Header");
                 }}
               >
                 FlexChords <span className="flex-chords-badge">AI</span>
