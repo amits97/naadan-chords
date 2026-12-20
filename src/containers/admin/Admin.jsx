@@ -15,15 +15,27 @@ import {
 } from "react-bootstrap";
 import { LinkContainer } from "react-router-bootstrap";
 import { Helmet } from "react-helmet";
+import moment from "moment";
 import Skeleton, { SkeletonTheme } from "react-loading-skeleton";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faPlus, faHistory } from "@fortawesome/free-solid-svg-icons";
+import EmptySearchSparkline from "../../components/EmptySearchSparkline";
 import LoaderButton from "../../components/LoaderButton";
 import SearchComponent from "../../components/SearchComponent";
 import { API, capitalizeFirstLetter, formatDate } from "../../libs/utils";
+import {
+  getRecentCount,
+  sortEmptySearches,
+} from "../../libs/empty-search-utils";
 import * as urlLib from "../../libs/url-lib";
 import * as Styles from "../Styles";
 import "./Admin.css";
+
+const EMPTY_SEARCH_SORT_OPTIONS = [
+  { key: "trending", label: "Trending (4w)" },
+  { key: "recent", label: "Last Searched" },
+  { key: "allTime", label: "All-Time" },
+];
 
 export default class Admin extends SearchComponent {
   constructor(props) {
@@ -43,6 +55,7 @@ export default class Admin extends SearchComponent {
       activeTab: "posts",
       postsToBeDeleted: [],
       search: "",
+      emptySearchSort: "trending",
     };
   }
 
@@ -180,6 +193,13 @@ export default class Admin extends SearchComponent {
   toggleCheckboxes = () => {
     if (this.validateDeletes()) {
       this.clearCheckboxes();
+    } else if (this.state.activeTab === "emptySearches") {
+      const postsToBeDeleted = this.getFilteredSortedEmptySearches().map(
+        (item) => item.searchQuery,
+      );
+      this.setState({
+        postsToBeDeleted,
+      });
     } else {
       let posts = this.state[this.state.activeTab];
       let postsToBeDeleted = [];
@@ -391,8 +411,20 @@ export default class Admin extends SearchComponent {
     }
   }
 
+  getFilteredSortedEmptySearches = (now = Date.now()) => {
+    const { emptySearches, search, emptySearchSort } = this.state;
+    const normalizedSearch = (search || "").trim().toLowerCase();
+    const filtered = normalizedSearch
+      ? emptySearches.filter((item) =>
+          (item.searchQuery || "").toLowerCase().includes(normalizedSearch),
+        )
+      : emptySearches;
+
+    return sortEmptySearches(filtered, emptySearchSort, now);
+  };
+
   renderEmptySearches = () => {
-    const { isLoading, emptySearches, postsToBeDeleted } = this.state;
+    const { isLoading, postsToBeDeleted } = this.state;
     const { theme } = this.props;
 
     if (isLoading) {
@@ -406,46 +438,92 @@ export default class Admin extends SearchComponent {
       );
     }
 
+    const now = Date.now();
+    const filteredItems = this.getFilteredSortedEmptySearches(now);
+
+    if (filteredItems.length === 0) {
+      return <p className="list-group-item">No empty searches found.</p>;
+    }
+
     return (
-      <Styles.AuthenticatedTableContainer>
-        <Table>
-          <tbody>
-            {emptySearches.map((item, index) => {
-              const isChecked = postsToBeDeleted.includes(item.searchQuery);
-              return (
-                <tr
-                  className={index % 2 === 0 ? "" : "bg-light"}
-                  key={`${item.searchQuery}-${index}`}
-                >
-                  <td>
-                    <Form.Check
-                      type="checkbox"
-                      onChange={(event) =>
-                        this.addPostToDelete(event, item.searchQuery)
-                      }
-                      checked={isChecked}
-                    />
-                  </td>
-                  <td>{item.searchQuery}</td>
-                  <td>{item.count}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </Table>
-      </Styles.AuthenticatedTableContainer>
+      <Styles.EmptySearchTableWrapper>
+        <Styles.AuthenticatedTableContainer>
+          <Table>
+            <thead>
+              <tr>
+                <th aria-label="Select"></th>
+                <th>Search Term</th>
+                <th>Last 4w</th>
+                <th>12w Trend</th>
+                <th>Total</th>
+                <th>Last Searched</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredItems.map((item, index) => {
+                const isChecked = postsToBeDeleted.includes(item.searchQuery);
+                const recent4w = getRecentCount(item.history, now, 4);
+                return (
+                  <tr
+                    className={index % 2 === 0 ? "" : "bg-light"}
+                    key={`${item.searchQuery}-${index}`}
+                  >
+                    <td>
+                      <Form.Check
+                        type="checkbox"
+                        onChange={(event) =>
+                          this.addPostToDelete(event, item.searchQuery)
+                        }
+                        checked={isChecked}
+                      />
+                    </td>
+                    <td>{item.searchQuery}</td>
+                    <td>
+                      {recent4w > 0 ? (
+                        <Badge variant="primary">+{recent4w}</Badge>
+                      ) : (
+                        <span className="empty-search-muted">0</span>
+                      )}
+                    </td>
+                    <td>
+                      <EmptySearchSparkline
+                        item={item}
+                        index={index}
+                        now={now}
+                      />
+                    </td>
+                    <td>{item.count}</td>
+                    <td>
+                      {item.lastSearchedAt ? (
+                        <span
+                          title={moment(item.lastSearchedAt).format(
+                            "MMM D, YYYY h:mm A",
+                          )}
+                        >
+                          {moment(item.lastSearchedAt).fromNow()}
+                        </span>
+                      ) : (
+                        <span className="empty-search-muted">—</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </Table>
+        </Styles.AuthenticatedTableContainer>
+      </Styles.EmptySearchTableWrapper>
     );
   };
 
   handleSearchChange = (event) => {
-    this.setState({
-      search: event.target.value,
-    });
-
-    //clear previous timeouts
+    this.setState({ search: event.target.value });
     clearTimeout(this.searchTimeout);
 
-    //500ms delay
+    if (this.state.activeTab === "emptySearches") {
+      return;
+    }
+
     this.searchTimeout = setTimeout(() => {
       this.loadData();
       window.scrollTo(0, 0);
@@ -540,6 +618,23 @@ export default class Admin extends SearchComponent {
                   value={this.state.search}
                   onChange={this.handleSearchChange}
                 />
+                {activeTab === "emptySearches" && (
+                  <FormControl
+                    as="select"
+                    className="admin-sort bg-light"
+                    value={this.state.emptySearchSort}
+                    onChange={(event) =>
+                      this.setState({ emptySearchSort: event.target.value })
+                    }
+                    aria-label="Sort empty searches"
+                  >
+                    {EMPTY_SEARCH_SORT_OPTIONS.map((option) => (
+                      <option key={option.key} value={option.key}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </FormControl>
+                )}
                 <LoaderButton
                   variant="danger"
                   className="mt-0"

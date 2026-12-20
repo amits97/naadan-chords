@@ -2,257 +2,321 @@ import { dedupe, token_set_ratio } from "fuzzball";
 import * as dynamoDbLib from "../../libs/dynamodb-lib";
 import { success, failure } from "../../libs/response-lib";
 
-async function deleteItems(tableName, deleteRequestArray) {
-  const deleteParams = {
-    RequestItems: {
-      [tableName]: deleteRequestArray,
-    },
-    ReturnItemCollectionMetrics: "SIZE",
-    ConsumedCapacity: "INDEXES",
-  };
+export const MAX_HISTORY_WEEKS = 12;
+export const RECENT_WEEKS = 4;
+export const MAX_SUMMARY_ITEMS = 100;
+export const RESERVED_RECENT_ITEMS = 50;
 
-  await dynamoDbLib.batchCall(deleteParams);
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+const BATCH_SIZE = 25;
+const WEEK_KEY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+const isValidTimestamp = (value) =>
+  typeof value === "number" && Number.isFinite(value);
+
+const isPositiveCount = (value) =>
+  typeof value === "number" && Number.isFinite(value) && value > 0;
+
+const pickBestQuery = (queries) =>
+  dedupe(queries, { cutoff: 60, scorer: token_set_ratio })[0][0];
+
+export function getWeekBucketKey(timestamp) {
+  const date = new Date(timestamp);
+  const day = date.getUTCDay();
+  const diffToMonday = day === 0 ? -6 : 1 - day;
+  const monday = new Date(
+    Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + diffToMonday)
+  );
+  return monday.toISOString().slice(0, 10);
 }
 
-async function insertItems(tableName, itemsArray) {
-  const insertParams = {
-    RequestItems: {
-      [tableName]: itemsArray,
-    },
-    ReturnItemCollectionMetrics: "SIZE",
-    ConsumedCapacity: "INDEXES",
-  };
+export function mergeHistory(...histories) {
+  return histories.reduce((merged, source) => {
+    if (!source || typeof source !== "object") {
+      return merged;
+    }
+    for (const [weekKey, count] of Object.entries(source)) {
+      if (isPositiveCount(count)) {
+        merged[weekKey] = (merged[weekKey] || 0) + count;
+      }
+    }
+    return merged;
+  }, {});
+}
 
-  await dynamoDbLib.batchCall(insertParams);
+export function pruneHistory(
+  history = {},
+  now = Date.now(),
+  maxWeeks = MAX_HISTORY_WEEKS
+) {
+  if (!history || typeof history !== "object") {
+    return {};
+  }
+  const cutoffWeekKey = getWeekBucketKey(now - (maxWeeks - 1) * WEEK_MS);
+  return Object.entries(history).reduce((pruned, [weekKey, count]) => {
+    if (
+      WEEK_KEY_REGEX.test(weekKey) &&
+      weekKey >= cutoffWeekKey &&
+      isPositiveCount(count)
+    ) {
+      pruned[weekKey] = count;
+    }
+    return pruned;
+  }, {});
+}
+
+export function getRecentCount(
+  history = {},
+  now = Date.now(),
+  weeks = RECENT_WEEKS
+) {
+  return Object.values(pruneHistory(history, now, weeks)).reduce(
+    (sum, count) => sum + count,
+    0
+  );
+}
+
+function combineMetrics(a, b) {
+  const firstCandidates = [a.firstSearchedAt, b.firstSearchedAt].filter(
+    isValidTimestamp
+  );
+  const lastCandidates = [a.lastSearchedAt, b.lastSearchedAt].filter(
+    isValidTimestamp
+  );
+
+  return {
+    count: (a.count || 0) + (b.count || 0),
+    history: mergeHistory(a.history, b.history),
+    ...(firstCandidates.length > 0 && {
+      firstSearchedAt: Math.min(...firstCandidates),
+    }),
+    ...(lastCandidates.length > 0 && {
+      lastSearchedAt: Math.max(...lastCandidates),
+    }),
+  };
+}
+
+export function mergeSearchItems(a, b) {
+  return {
+    searchQuery: pickBestQuery([a.searchQuery, b.searchQuery]),
+    ...combineMetrics(a, b),
+  };
+}
+
+export function selectTopSummaryItems(
+  items,
+  now = Date.now(),
+  maxItems = MAX_SUMMARY_ITEMS,
+  reservedRecent = RESERVED_RECENT_ITEMS
+) {
+  const ranked = items.map((item, index) => ({
+    item,
+    index,
+    recent: getRecentCount(item.history, now, RECENT_WEEKS),
+    last: isValidTimestamp(item.lastSearchedAt) ? item.lastSearchedAt : 0,
+    count: item.count || 0,
+  }));
+
+  const recentPool = ranked
+    .filter((entry) => entry.recent > 0)
+    .sort((a, b) => b.recent - a.recent || b.last - a.last || b.count - a.count)
+    .slice(0, Math.min(reservedRecent, maxItems));
+
+  const selectedIndices = new Set(recentPool.map((entry) => entry.index));
+  const remainingPool = ranked
+    .filter((entry) => !selectedIndices.has(entry.index))
+    .sort((a, b) => b.count - a.count || b.last - a.last)
+    .slice(0, Math.max(0, maxItems - recentPool.length));
+
+  return [...recentPool, ...remainingPool].map((entry) => entry.item);
+}
+
+async function fetchAllPages(action, params) {
+  const items = [];
+  const requestParams = { ...params };
+  let result;
+
+  do {
+    result = await dynamoDbLib.call(action, requestParams);
+    items.push(...(result.Items || []));
+    requestParams.ExclusiveStartKey = result.LastEvaluatedKey;
+  } while (result.hasOwnProperty("LastEvaluatedKey"));
+
+  return items;
+}
+
+const queryAllByType = (tableName, indexName) =>
+  fetchAllPages("query", {
+    TableName: tableName,
+    IndexName: indexName,
+    KeyConditionExpression: "#type = :type",
+    ExpressionAttributeValues: { ":type": "SEARCH" },
+    ExpressionAttributeNames: { "#type": "type" },
+    ScanIndexForward: false,
+    Limit: 3000,
+  });
+
+async function batchWrite(tableName, requests) {
+  for (let i = 0; i < requests.length; i += BATCH_SIZE) {
+    await dynamoDbLib.batchCall({
+      RequestItems: {
+        [tableName]: requests.slice(i, i + BATCH_SIZE),
+      },
+      ReturnItemCollectionMetrics: "SIZE",
+      ConsumedCapacity: "INDEXES",
+    });
+  }
 }
 
 async function clearTable(tableName, key) {
-  let params = {
+  const items = await fetchAllPages("scan", {
     TableName: tableName,
     ScanIndexForward: false,
-  };
+  });
 
-  let result = await dynamoDbLib.call("scan", params);
-  let resultArray = result.Items;
+  const deleteRequests = items.map((item) => ({
+    DeleteRequest: { Key: { [key]: item[key] } },
+  }));
 
-  let deleteRequestArray = [];
-  for (let i = 0; i < resultArray.length; i++) {
-    let deleteItem = {
-      DeleteRequest: {
-        Key: {
-          [key]: resultArray[i][key],
-        },
-      },
-    };
-    deleteRequestArray.push(deleteItem);
-  }
-
-  if (deleteRequestArray.length > 0) {
-    while (deleteRequestArray.length) {
-      await deleteItems(tableName, deleteRequestArray.splice(0, 25));
-    }
-  }
+  await batchWrite(tableName, deleteRequests);
 }
 
-function removeDuplicates(result) {
-  const ipSearchMap = {};
-  const finalResult = [];
+export function removeDuplicates(result) {
+  const byIp = result.reduce((map, entry) => {
+    if (!entry.searchQuery) {
+      return map;
+    }
+    const list = map[entry.ipAddress] || [];
+    list.push({ searchQuery: entry.searchQuery, timestamp: entry.timestamp });
+    map[entry.ipAddress] = list;
+    return map;
+  }, {});
+
+  return Object.entries(byIp).flatMap(([ipAddress, entries]) =>
+    dedupe(
+      entries.map((entry) => entry.searchQuery),
+      { cutoff: 45, scorer: token_set_ratio }
+    ).map(([searchQuery, originalIndex]) => ({
+      searchQuery,
+      ipAddress,
+      timestamp: entries[originalIndex]?.timestamp,
+    }))
+  );
+}
+
+export function countSearchOccurances(result, now = Date.now()) {
+  const groups = [];
 
   for (let i = 0; i < result.length; i++) {
-    const ipAddress = result[i].ipAddress;
-    ipSearchMap[ipAddress] = ipSearchMap[ipAddress] || [];
-    ipSearchMap[ipAddress].push(result[i].searchQuery);
-  }
-
-  for (let ipAddress in ipSearchMap) {
-    if (ipSearchMap.hasOwnProperty(ipAddress)) {
-      ipSearchMap[ipAddress] = dedupe(ipSearchMap[ipAddress], {
-        cutoff: 45,
-        scorer: token_set_ratio,
-      }).map((item) => item[0]);
+    if (result[i].marked) {
+      continue;
     }
-  }
+    const similarItems = [result[i]];
+    const { searchQuery, ipAddress } = result[i];
 
-  for (let ipAddress in ipSearchMap) {
-    if (ipSearchMap.hasOwnProperty(ipAddress)) {
-      ipSearchMap[ipAddress].forEach((item) => {
-        finalResult.push({ searchQuery: item, ipAddress });
-      });
-    }
-  }
-
-  return finalResult;
-}
-
-function countSearchOccurances(result) {
-  const finalResult = [];
-
-  for (let i = 0; i < result.length; i++) {
-    if (!result[i].marked) {
-      const similarQueries = [result[i].searchQuery];
-      const searchQuery = result[i].searchQuery;
-
-      for (let j = i + 1; j < result.length; j++) {
-        if (token_set_ratio(searchQuery, result[j].searchQuery) > 75) {
-          if (
-            result[j].ipAddress !== result[i].ipAddress &&
-            !result[j].marked
-          ) {
-            similarQueries.push(result[j].searchQuery);
-            result[j].marked = true;
-          }
-        }
-      }
-
-      const count = similarQueries.length;
-      const bestQuery = dedupe(similarQueries, {
-        cutoff: 60,
-        scorer: token_set_ratio,
-      }).map((item) => item[0])[0];
-
-      finalResult.push({
-        searchQuery: bestQuery,
-        count,
-      });
-    }
-  }
-
-  return finalResult.sort((a, b) => b.count - a.count).slice(0, 100);
-}
-
-async function writeToTable(tableName, result) {
-  let itemsArray = [];
-  const dedupe = {};
-
-  // Final dedupe
-  for (let i = 0; i < result.length; i++) {
-    if (!dedupe[result[i].searchQuery]) {
-      dedupe[result[i].searchQuery] = result[i];
-    } else {
-      dedupe[result[i].searchQuery].count =
-        dedupe[result[i].searchQuery].count + result[i].count;
-    }
-  }
-
-  for (let key in dedupe) {
-    let item = {
-      PutRequest: {
-        Item: {
-          searchQuery: dedupe[key].searchQuery,
-          count: dedupe[key].count,
-          type: "SEARCH",
-        },
-      },
-    };
-    itemsArray.push(item);
-  }
-
-  while (itemsArray.length) {
-    await insertItems(tableName, itemsArray.splice(0, 25));
-  }
-}
-
-async function writeResultsToTable(newResult) {
-  let existingResultItems = [];
-  let params = {
-    TableName: "NaadanChordsEmptySearchSummary",
-    IndexName: "type-count-index",
-    KeyConditionExpression: "#type = :type",
-    ExpressionAttributeValues: {
-      ":type": "SEARCH",
-    },
-    ExpressionAttributeNames: {
-      "#type": "type",
-    },
-    ScanIndexForward: false,
-    Limit: 3000,
-  };
-  let result = await dynamoDbLib.call("query", params);
-  existingResultItems = existingResultItems.concat(result.Items);
-  while (result.hasOwnProperty("LastEvaluatedKey")) {
-    params.ExclusiveStartKey = result.LastEvaluatedKey;
-    result = await dynamoDbLib.call("query", params);
-    existingResultItems = existingResultItems.concat(result.Items);
-  }
-
-  let resultsToWrite = [];
-  for (let i = 0; i < newResult.length; i++) {
-    const newItem = newResult[i];
-    let itemUsed = false;
-    for (let j = 0; j < existingResultItems.length; j++) {
-      if (!existingResultItems[j].marked) {
-        if (
-          token_set_ratio(
-            newItem.searchQuery,
-            existingResultItems[j].searchQuery
-          ) > 75
-        ) {
-          resultsToWrite.push({
-            searchQuery: dedupe(
-              [newItem.searchQuery, existingResultItems[j].searchQuery],
-              {
-                cutoff: 60,
-                scorer: token_set_ratio,
-              }
-            ).map((item) => item[0])[0],
-            count: newItem.count + existingResultItems[j].count,
-          });
-          existingResultItems[j].marked = true;
-          itemUsed = true;
-        }
+    for (let j = i + 1; j < result.length; j++) {
+      if (
+        !result[j].marked &&
+        result[j].ipAddress !== ipAddress &&
+        token_set_ratio(searchQuery, result[j].searchQuery) > 75
+      ) {
+        similarItems.push(result[j]);
+        result[j].marked = true;
       }
     }
-    if (!itemUsed) {
-      resultsToWrite.push(newItem);
-    }
+
+    const timestamps = similarItems.map((item) =>
+      isValidTimestamp(item.timestamp) ? item.timestamp : now
+    );
+    const history = timestamps.reduce((map, ts) => {
+      const weekKey = getWeekBucketKey(ts);
+      map[weekKey] = (map[weekKey] || 0) + 1;
+      return map;
+    }, {});
+
+    groups.push({
+      searchQuery: pickBestQuery(similarItems.map((item) => item.searchQuery)),
+      count: similarItems.length,
+      firstSearchedAt: Math.min(...timestamps),
+      lastSearchedAt: Math.max(...timestamps),
+      history,
+    });
   }
 
-  for (let i = 0; i < existingResultItems.length; i++) {
-    if (!existingResultItems[i].marked) {
-      resultsToWrite.push(existingResultItems[i]);
-    }
-  }
+  return groups
+    .sort((a, b) => b.count - a.count || b.lastSearchedAt - a.lastSearchedAt)
+    .slice(0, MAX_SUMMARY_ITEMS);
+}
 
-  resultsToWrite = resultsToWrite
-    .sort((a, b) => b.count - a.count)
-    .slice(0, 100);
+async function writeToTable(tableName, result, now = Date.now()) {
+  const dedupedByQuery = result.reduce((map, item) => {
+    const existing = map[item.searchQuery];
+    map[item.searchQuery] = existing
+      ? { searchQuery: item.searchQuery, ...combineMetrics(existing, item) }
+      : { ...item, history: mergeHistory(item.history) };
+    return map;
+  }, {});
+
+  const putRequests = Object.values(dedupedByQuery).map((item) => ({
+    PutRequest: {
+      Item: {
+        searchQuery: item.searchQuery,
+        count: item.count,
+        type: "SEARCH",
+        history: pruneHistory(item.history, now),
+        ...(isValidTimestamp(item.firstSearchedAt) && {
+          firstSearchedAt: item.firstSearchedAt,
+        }),
+        ...(isValidTimestamp(item.lastSearchedAt) && {
+          lastSearchedAt: item.lastSearchedAt,
+        }),
+      },
+    },
+  }));
+
+  await batchWrite(tableName, putRequests);
+}
+
+async function writeResultsToTable(newResult, now = Date.now()) {
+  const existingItems = await queryAllByType(
+    "NaadanChordsEmptySearchSummary",
+    "type-count-index"
+  );
+
+  const mergedNew = newResult.map((newItem) => {
+    let merged = newItem;
+    for (const existing of existingItems) {
+      if (
+        !existing.marked &&
+        token_set_ratio(newItem.searchQuery, existing.searchQuery) > 75
+      ) {
+        merged = mergeSearchItems(merged, existing);
+        existing.marked = true;
+      }
+    }
+    return merged;
+  });
+
+  const untouchedExisting = existingItems.filter((item) => !item.marked);
+  const resultsToWrite = selectTopSummaryItems(
+    [...mergedNew, ...untouchedExisting],
+    now
+  );
 
   await clearTable("NaadanChordsEmptySearchSummary", "searchQuery");
+  await writeToTable("NaadanChordsEmptySearchSummary", resultsToWrite, now);
   await clearTable("NaadanChordsEmptySearch", "timestamp");
-
-  const finalResult = await writeToTable(
-    "NaadanChordsEmptySearchSummary",
-    resultsToWrite
-  );
-  return finalResult;
 }
 
 export async function main() {
-  let params = {
-    TableName: "NaadanChordsEmptySearch",
-    IndexName: "type-timestamp-index",
-    KeyConditionExpression: "#type = :type",
-    ExpressionAttributeValues: {
-      ":type": "SEARCH",
-    },
-    ExpressionAttributeNames: {
-      "#type": "type",
-    },
-    ScanIndexForward: false,
-    Limit: 3000,
-  };
-
+  const now = Date.now();
   try {
-    let resultItems = [];
-    let result = await dynamoDbLib.call("query", params);
-    resultItems = resultItems.concat(result.Items);
-    while (result.hasOwnProperty("LastEvaluatedKey")) {
-      params.ExclusiveStartKey = result.LastEvaluatedKey;
-      result = await dynamoDbLib.call("query", params);
-      resultItems = resultItems.concat(result.Items);
-    }
-    resultItems = countSearchOccurances(removeDuplicates(resultItems));
-    await writeResultsToTable(resultItems);
+    const rawItems = await queryAllByType(
+      "NaadanChordsEmptySearch",
+      "type-timestamp-index"
+    );
+    const summaryItems = countSearchOccurances(removeDuplicates(rawItems), now);
+    await writeResultsToTable(summaryItems, now);
     return success({ status: true });
   } catch (e) {
     return failure({ status: false, error: e });

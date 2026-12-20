@@ -645,3 +645,27 @@ export const ConnectedAccountCard = styled.div`
     color: #dc3545;
   }
 `;
+
+export const EmptySearchTableWrapper = styled.div`
+  table thead th {
+    color: ${({ theme }) => theme.secondaryText};
+    border-bottom: 1px solid ${({ theme }) => theme.border};
+    border-top: none;
+    font-size: 0.8rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+
+  .empty-search-muted {
+    color: ${({ theme }) => theme.textMuted};
+  }
+
+  .empty-search-bar-active {
+    fill: #ff9700;
+  }
+
+  .empty-search-bar-zero {
+    fill: ${({ theme }) => theme.border};
+  }
+`;
