@@ -3,6 +3,18 @@ body {
   overflow-x: clip;
 }
 
+.google-auto-placed {
+  overflow: clip;
+}
+
+.google-auto-placed:has(
+  > ins[style*=" height: 0px"],
+  > ins[style^="height: 0px"],
+  > ins[data-ad-status="unfilled"]
+) {
+  display: none;
+}
+
 html {
   font-size: 14px;
 }
