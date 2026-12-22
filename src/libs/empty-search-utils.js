@@ -3,7 +3,7 @@ const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 const SORT_COMPARATORS = {
   recent: (a, b) => b.last - a.last || b.count - a.count,
   allTime: (a, b) => b.count - a.count || b.recent - a.recent || b.last - a.last,
-  trending: (a, b) => b.recent - a.recent || b.last - a.last || b.count - a.count,
+  trending: (a, b) => b.recent - a.recent || b.count - a.count || b.last - a.last,
 };
 
 export function getWeekBucketKey(timestamp) {

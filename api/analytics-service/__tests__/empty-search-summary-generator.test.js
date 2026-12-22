@@ -1,4 +1,5 @@
 import {
+  MAX_SINGLE_SEARCH_ITEMS,
   getWeekBucketKey,
   pruneHistory,
   removeDuplicates,
@@ -62,6 +63,8 @@ describe("Analytics Service - empty-search-summary-generator", () => {
         { searchQuery: "malare chords", ipAddress: "1.1.1.1", timestamp: t2 },
         { searchQuery: "vazhkai", ipAddress: "1.1.1.1", timestamp: t3 },
         { searchQuery: "", ipAddress: "1.1.1.1", timestamp: t3 },
+        { searchQuery: "https://youtu.be/5pt0D754qEE", ipAddress: "1.1.1.1", timestamp: t3 },
+        { searchQuery: "http://example.com/song", ipAddress: "2.2.2.2", timestamp: t3 },
       ]);
 
       expect(result).toHaveLength(2);
@@ -127,6 +130,60 @@ describe("Analytics Service - empty-search-summary-generator", () => {
       expect(selected.map((i) => i.searchQuery)).toContain("brand new release");
       expect(selected[0].searchQuery).toBe("brand new release");
     });
+
+    it("breaks recent ties by total count before lastSearchedAt", () => {
+      const now = Date.UTC(2026, 11, 20, 12, 0, 0);
+      const currentWeek = getWeekBucketKey(now);
+
+      const provenHit = {
+        searchQuery: "sun sun sundari",
+        count: 55,
+        lastSearchedAt: now - 3600 * 1000,
+        history: { [currentWeek]: 1 },
+      };
+      const newerLowCount = {
+        searchQuery: "random typo",
+        count: 2,
+        lastSearchedAt: now,
+        history: { [currentWeek]: 1 },
+      };
+
+      const selected = selectTopSummaryItems([newerLowCount, provenHit], now);
+
+      expect(selected.map((i) => i.searchQuery)).toEqual([
+        "sun sun sundari",
+        "random typo",
+      ]);
+    });
+
+    it("caps single-search probation entries so one-offs do not evict multi-search backlog rows", () => {
+      const now = Date.UTC(2026, 11, 20, 12, 0, 0);
+      const staleWeek = getWeekBucketKey(now - 10 * WEEK_MS);
+      const currentWeek = getWeekBucketKey(now);
+
+      const backlog = Array.from({ length: 90 }, (_, i) => ({
+        searchQuery: `backlog song ${i}`,
+        count: 20 + i,
+        lastSearchedAt: now - 10 * WEEK_MS,
+        history: { [staleWeek]: 20 + i },
+      }));
+      const oneOffs = Array.from({ length: 40 }, (_, i) => ({
+        searchQuery: `one off ${i}`,
+        count: 1,
+        lastSearchedAt: now - i * 1000,
+        history: { [currentWeek]: 1 },
+      }));
+
+      const selected = selectTopSummaryItems([...backlog, ...oneOffs], now);
+      const keptOneOffs = selected.filter((i) => i.count === 1);
+
+      expect(selected).toHaveLength(100);
+      expect(keptOneOffs).toHaveLength(MAX_SINGLE_SEARCH_ITEMS);
+      expect(keptOneOffs[0].searchQuery).toBe("one off 0");
+      expect(selected.filter((i) => i.count >= 20)).toHaveLength(
+        100 - MAX_SINGLE_SEARCH_ITEMS
+      );
+    });
   });
 
   describe("main", () => {
@@ -170,6 +227,11 @@ describe("Analytics Service - empty-search-summary-generator", () => {
             {
               searchQuery: "legacy untouched",
               count: 10,
+              type: "SEARCH",
+            },
+            {
+              searchQuery: "https://youtu.be/5pt0D754qEE",
+              count: 1,
               type: "SEARCH",
             },
           ],
@@ -222,6 +284,9 @@ describe("Analytics Service - empty-search-summary-generator", () => {
       });
       expect(legacy.firstSearchedAt).toBeUndefined();
       expect(legacy.lastSearchedAt).toBeUndefined();
+      expect(
+        writtenItems.find((i) => i.searchQuery.startsWith("https://"))
+      ).toBeUndefined();
 
       jest.useRealTimers();
     });

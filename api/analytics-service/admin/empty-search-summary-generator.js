@@ -6,16 +6,23 @@ export const MAX_HISTORY_WEEKS = 12;
 export const RECENT_WEEKS = 4;
 export const MAX_SUMMARY_ITEMS = 100;
 export const RESERVED_RECENT_ITEMS = 50;
+export const MAX_SINGLE_SEARCH_ITEMS = 15;
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 const BATCH_SIZE = 25;
 const WEEK_KEY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+const URL_REGEX = /^https?:\/\//i;
 
 const isValidTimestamp = (value) =>
   typeof value === "number" && Number.isFinite(value);
 
 const isPositiveCount = (value) =>
   typeof value === "number" && Number.isFinite(value) && value > 0;
+
+const isTrackableQuery = (query) =>
+  typeof query === "string" &&
+  query.trim().length > 0 &&
+  !URL_REGEX.test(query.trim());
 
 const pickBestQuery = (queries) =>
   dedupe(queries, { cutoff: 60, scorer: token_set_ratio })[0][0];
@@ -107,7 +114,8 @@ export function selectTopSummaryItems(
   items,
   now = Date.now(),
   maxItems = MAX_SUMMARY_ITEMS,
-  reservedRecent = RESERVED_RECENT_ITEMS
+  reservedRecent = RESERVED_RECENT_ITEMS,
+  maxSingleSearch = MAX_SINGLE_SEARCH_ITEMS
 ) {
   const ranked = items.map((item, index) => ({
     item,
@@ -117,18 +125,31 @@ export function selectTopSummaryItems(
     count: item.count || 0,
   }));
 
-  const recentPool = ranked
-    .filter((entry) => entry.recent > 0)
-    .sort((a, b) => b.recent - a.recent || b.last - a.last || b.count - a.count)
+  const establishedRecent = ranked
+    .filter((entry) => entry.recent > 0 && entry.count >= 2)
+    .sort((a, b) => b.recent - a.recent || b.count - a.count || b.last - a.last)
     .slice(0, Math.min(reservedRecent, maxItems));
 
-  const selectedIndices = new Set(recentPool.map((entry) => entry.index));
+  const probationRecent = ranked
+    .filter((entry) => entry.recent > 0 && entry.count === 1)
+    .sort((a, b) => b.last - a.last)
+    .slice(0, Math.min(maxSingleSearch, Math.max(0, maxItems - establishedRecent.length)));
+
+  const selectedIndices = new Set(
+    [...establishedRecent, ...probationRecent].map((entry) => entry.index)
+  );
+  const remainingCount = Math.max(
+    0,
+    maxItems - establishedRecent.length - probationRecent.length
+  );
   const remainingPool = ranked
     .filter((entry) => !selectedIndices.has(entry.index))
     .sort((a, b) => b.count - a.count || b.last - a.last)
-    .slice(0, Math.max(0, maxItems - recentPool.length));
+    .slice(0, remainingCount);
 
-  return [...recentPool, ...remainingPool].map((entry) => entry.item);
+  return [...establishedRecent, ...probationRecent, ...remainingPool].map(
+    (entry) => entry.item
+  );
 }
 
 async function fetchAllPages(action, params) {
@@ -183,7 +204,7 @@ async function clearTable(tableName, key) {
 
 export function removeDuplicates(result) {
   const byIp = result.reduce((map, entry) => {
-    if (!entry.searchQuery) {
+    if (!isTrackableQuery(entry.searchQuery)) {
       return map;
     }
     const list = map[entry.ipAddress] || [];
@@ -278,10 +299,9 @@ async function writeToTable(tableName, result, now = Date.now()) {
 }
 
 async function writeResultsToTable(newResult, now = Date.now()) {
-  const existingItems = await queryAllByType(
-    "NaadanChordsEmptySearchSummary",
-    "type-count-index"
-  );
+  const existingItems = (
+    await queryAllByType("NaadanChordsEmptySearchSummary", "type-count-index")
+  ).filter((item) => isTrackableQuery(item.searchQuery));
 
   const mergedNew = newResult.map((newItem) => {
     let merged = newItem;
