@@ -1,4 +1,4 @@
-import { dedupe, token_set_ratio } from "fuzzball";
+import { token_set_ratio, ratio } from "fuzzball";
 import * as dynamoDbLib from "../../libs/dynamodb-lib";
 import { success, failure } from "../../libs/response-lib";
 
@@ -10,8 +10,13 @@ export const MAX_SINGLE_SEARCH_ITEMS = 15;
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 const BATCH_SIZE = 25;
+const MIN_NORMALIZED_LENGTH = 3;
 const WEEK_KEY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const URL_REGEX = /^https?:\/\//i;
+const NOISE_WORD_PATTERN =
+  "\\b(chords?|guitar|tabs?|songs?|lyrics?|strumming|karaoke|ukulele|piano)\\b";
+const NOISE_WORDS_GLOBAL_REGEX = new RegExp(NOISE_WORD_PATTERN, "gi");
+const NOISE_WORD_TEST_REGEX = new RegExp(NOISE_WORD_PATTERN, "i");
 
 const isValidTimestamp = (value) =>
   typeof value === "number" && Number.isFinite(value);
@@ -19,13 +24,114 @@ const isValidTimestamp = (value) =>
 const isPositiveCount = (value) =>
   typeof value === "number" && Number.isFinite(value) && value > 0;
 
+export const cleanDisplayQuery = (query) => query.trim().replace(/\s+/g, " ");
+
+export const normalizeQuery = (query) =>
+  (typeof query === "string" ? query : "")
+    .toLowerCase()
+    .replace(NOISE_WORDS_GLOBAL_REGEX, " ")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+const toCompactQuery = (query) => normalizeQuery(query).replace(/\s+/g, "");
+
+const hasNoiseWord = (query) => NOISE_WORD_TEST_REGEX.test(query);
+
 const isTrackableQuery = (query) =>
   typeof query === "string" &&
   query.trim().length > 0 &&
-  !URL_REGEX.test(query.trim());
+  !URL_REGEX.test(query.trim()) &&
+  normalizeQuery(query).length >= MIN_NORMALIZED_LENGTH;
 
-const pickBestQuery = (queries) =>
-  dedupe(queries, { cutoff: 60, scorer: token_set_ratio })[0][0];
+export function areQueriesSimilar(queryA, queryB) {
+  const normA = normalizeQuery(queryA);
+  const normB = normalizeQuery(queryB);
+  if (!normA || !normB) {
+    return false;
+  }
+  if (normA === normB) {
+    return true;
+  }
+
+  const compactA = normA.replace(/\s+/g, "");
+  const compactB = normB.replace(/\s+/g, "");
+  if (compactA === compactB) {
+    return true;
+  }
+
+  const minLen = Math.min(compactA.length, compactB.length);
+  const maxLen = Math.max(compactA.length, compactB.length);
+
+  if (minLen >= 5 && ratio(compactA, compactB) >= 82) {
+    return true;
+  }
+
+  return minLen / maxLen >= 0.55 && token_set_ratio(normA, normB) >= 80;
+}
+
+export function areSameIpQueriesSimilar(queryA, queryB) {
+  if (areQueriesSimilar(queryA, queryB)) {
+    return true;
+  }
+
+  const compactA = toCompactQuery(queryA);
+  const compactB = toCompactQuery(queryB);
+  if (!compactA || !compactB) {
+    return false;
+  }
+
+  return (
+    compactA.startsWith(compactB) ||
+    compactB.startsWith(compactA) ||
+    ratio(compactA, compactB) >= 65
+  );
+}
+
+const compareRawDisplayPreference = (a, b) => {
+  const noiseDiff =
+    Number(hasNoiseWord(a.searchQuery)) - Number(hasNoiseWord(b.searchQuery));
+  if (noiseDiff !== 0) {
+    return noiseDiff;
+  }
+
+  const lengthDiff =
+    normalizeQuery(b.searchQuery).length - normalizeQuery(a.searchQuery).length;
+  if (lengthDiff !== 0) {
+    return lengthDiff;
+  }
+
+  const tsA = isValidTimestamp(a.timestamp) ? a.timestamp : 0;
+  const tsB = isValidTimestamp(b.timestamp) ? b.timestamp : 0;
+  return tsB - tsA;
+};
+
+const pickCleanestRawQuery = (items) =>
+  cleanDisplayQuery([...items].sort(compareRawDisplayPreference)[0].searchQuery);
+
+function chooseDisplayQuery(a, b) {
+  const cleanA = cleanDisplayQuery(a.searchQuery);
+  const cleanB = cleanDisplayQuery(b.searchQuery);
+  const noiseA = hasNoiseWord(cleanA);
+  const noiseB = hasNoiseWord(cleanB);
+
+  if (noiseA !== noiseB && normalizeQuery(cleanA) === normalizeQuery(cleanB)) {
+    return noiseA ? cleanB : cleanA;
+  }
+
+  const countDiff = (b.count || 0) - (a.count || 0);
+  if (countDiff !== 0) {
+    return countDiff > 0 ? cleanB : cleanA;
+  }
+
+  if (noiseA !== noiseB) {
+    return noiseA ? cleanB : cleanA;
+  }
+
+  return normalizeQuery(cleanB).length > normalizeQuery(cleanA).length
+    ? cleanB
+    : cleanA;
+}
 
 export function getWeekBucketKey(timestamp) {
   const date = new Date(timestamp);
@@ -105,7 +211,7 @@ function combineMetrics(a, b) {
 
 export function mergeSearchItems(a, b) {
   return {
-    searchQuery: pickBestQuery([a.searchQuery, b.searchQuery]),
+    searchQuery: chooseDisplayQuery(a, b),
     ...combineMetrics(a, b),
   };
 }
@@ -133,7 +239,10 @@ export function selectTopSummaryItems(
   const probationRecent = ranked
     .filter((entry) => entry.recent > 0 && entry.count === 1)
     .sort((a, b) => b.last - a.last)
-    .slice(0, Math.min(maxSingleSearch, Math.max(0, maxItems - establishedRecent.length)));
+    .slice(
+      0,
+      Math.min(maxSingleSearch, Math.max(0, maxItems - establishedRecent.length))
+    );
 
   const selectedIndices = new Set(
     [...establishedRecent, ...probationRecent].map((entry) => entry.index)
@@ -150,6 +259,113 @@ export function selectTopSummaryItems(
   return [...establishedRecent, ...probationRecent, ...remainingPool].map(
     (entry) => entry.item
   );
+}
+
+export function removeDuplicates(result) {
+  const byIp = result.reduce((map, entry) => {
+    if (!isTrackableQuery(entry.searchQuery)) {
+      return map;
+    }
+    const list = map[entry.ipAddress] || [];
+    list.push({ searchQuery: entry.searchQuery, timestamp: entry.timestamp });
+    map[entry.ipAddress] = list;
+    return map;
+  }, {});
+
+  return Object.entries(byIp).flatMap(([ipAddress, entries]) => {
+    const clusters = [];
+    for (const entry of entries) {
+      const match = clusters.find((cluster) =>
+        cluster.some((existing) =>
+          areSameIpQueriesSimilar(existing.searchQuery, entry.searchQuery)
+        )
+      );
+      if (match) {
+        match.push(entry);
+      } else {
+        clusters.push([entry]);
+      }
+    }
+
+    return clusters.map((cluster) => {
+      const validTimestamps = cluster
+        .map((item) => item.timestamp)
+        .filter(isValidTimestamp);
+      return {
+        searchQuery: pickCleanestRawQuery(cluster),
+        ipAddress,
+        ...(validTimestamps.length > 0 && {
+          timestamp: Math.max(...validTimestamps),
+        }),
+      };
+    });
+  });
+}
+
+export function countSearchOccurances(result, now = Date.now()) {
+  const clusters = [];
+
+  for (const entry of result) {
+    const match = clusters.find(
+      (cluster) =>
+        !cluster.ips.has(entry.ipAddress) &&
+        cluster.items.some((existing) =>
+          areQueriesSimilar(existing.searchQuery, entry.searchQuery)
+        )
+    );
+    if (match) {
+      match.ips.add(entry.ipAddress);
+      match.items.push(entry);
+    } else {
+      clusters.push({ ips: new Set([entry.ipAddress]), items: [entry] });
+    }
+  }
+
+  return clusters
+    .map(({ items }) => {
+      const timestamps = items.map((item) =>
+        isValidTimestamp(item.timestamp) ? item.timestamp : now
+      );
+      const history = timestamps.reduce((map, ts) => {
+        const weekKey = getWeekBucketKey(ts);
+        map[weekKey] = (map[weekKey] || 0) + 1;
+        return map;
+      }, {});
+
+      return {
+        searchQuery: pickCleanestRawQuery(items),
+        count: items.length,
+        firstSearchedAt: Math.min(...timestamps),
+        lastSearchedAt: Math.max(...timestamps),
+        history,
+      };
+    })
+    .sort((a, b) => b.count - a.count || b.lastSearchedAt - a.lastSearchedAt)
+    .slice(0, MAX_SUMMARY_ITEMS);
+}
+
+export function clusterSummaryItems(items) {
+  const sorted = items
+    .filter((item) => isTrackableQuery(item.searchQuery))
+    .sort((a, b) => (b.count || 0) - (a.count || 0));
+
+  const clustered = [];
+  for (const item of sorted) {
+    const matchIndex = clustered.findIndex((existing) =>
+      areQueriesSimilar(existing.searchQuery, item.searchQuery)
+    );
+    if (matchIndex >= 0) {
+      clustered[matchIndex] = mergeSearchItems(clustered[matchIndex], item);
+    } else {
+      clustered.push({
+        ...item,
+        searchQuery: cleanDisplayQuery(item.searchQuery),
+        history: mergeHistory(item.history),
+      });
+    }
+  }
+
+  return clustered;
 }
 
 async function fetchAllPages(action, params) {
@@ -202,79 +418,13 @@ async function clearTable(tableName, key) {
   await batchWrite(tableName, deleteRequests);
 }
 
-export function removeDuplicates(result) {
-  const byIp = result.reduce((map, entry) => {
-    if (!isTrackableQuery(entry.searchQuery)) {
-      return map;
-    }
-    const list = map[entry.ipAddress] || [];
-    list.push({ searchQuery: entry.searchQuery, timestamp: entry.timestamp });
-    map[entry.ipAddress] = list;
-    return map;
-  }, {});
-
-  return Object.entries(byIp).flatMap(([ipAddress, entries]) =>
-    dedupe(
-      entries.map((entry) => entry.searchQuery),
-      { cutoff: 45, scorer: token_set_ratio }
-    ).map(([searchQuery, originalIndex]) => ({
-      searchQuery,
-      ipAddress,
-      timestamp: entries[originalIndex]?.timestamp,
-    }))
-  );
-}
-
-export function countSearchOccurances(result, now = Date.now()) {
-  const groups = [];
-
-  for (let i = 0; i < result.length; i++) {
-    if (result[i].marked) {
-      continue;
-    }
-    const similarItems = [result[i]];
-    const { searchQuery, ipAddress } = result[i];
-
-    for (let j = i + 1; j < result.length; j++) {
-      if (
-        !result[j].marked &&
-        result[j].ipAddress !== ipAddress &&
-        token_set_ratio(searchQuery, result[j].searchQuery) > 75
-      ) {
-        similarItems.push(result[j]);
-        result[j].marked = true;
-      }
-    }
-
-    const timestamps = similarItems.map((item) =>
-      isValidTimestamp(item.timestamp) ? item.timestamp : now
-    );
-    const history = timestamps.reduce((map, ts) => {
-      const weekKey = getWeekBucketKey(ts);
-      map[weekKey] = (map[weekKey] || 0) + 1;
-      return map;
-    }, {});
-
-    groups.push({
-      searchQuery: pickBestQuery(similarItems.map((item) => item.searchQuery)),
-      count: similarItems.length,
-      firstSearchedAt: Math.min(...timestamps),
-      lastSearchedAt: Math.max(...timestamps),
-      history,
-    });
-  }
-
-  return groups
-    .sort((a, b) => b.count - a.count || b.lastSearchedAt - a.lastSearchedAt)
-    .slice(0, MAX_SUMMARY_ITEMS);
-}
-
 async function writeToTable(tableName, result, now = Date.now()) {
   const dedupedByQuery = result.reduce((map, item) => {
-    const existing = map[item.searchQuery];
-    map[item.searchQuery] = existing
-      ? { searchQuery: item.searchQuery, ...combineMetrics(existing, item) }
-      : { ...item, history: mergeHistory(item.history) };
+    const key = cleanDisplayQuery(item.searchQuery);
+    const existing = map[key];
+    map[key] = existing
+      ? { searchQuery: key, ...combineMetrics(existing, item) }
+      : { ...item, searchQuery: key, history: mergeHistory(item.history) };
     return map;
   }, {});
 
@@ -299,29 +449,12 @@ async function writeToTable(tableName, result, now = Date.now()) {
 }
 
 async function writeResultsToTable(newResult, now = Date.now()) {
-  const existingItems = (
-    await queryAllByType("NaadanChordsEmptySearchSummary", "type-count-index")
-  ).filter((item) => isTrackableQuery(item.searchQuery));
-
-  const mergedNew = newResult.map((newItem) => {
-    let merged = newItem;
-    for (const existing of existingItems) {
-      if (
-        !existing.marked &&
-        token_set_ratio(newItem.searchQuery, existing.searchQuery) > 75
-      ) {
-        merged = mergeSearchItems(merged, existing);
-        existing.marked = true;
-      }
-    }
-    return merged;
-  });
-
-  const untouchedExisting = existingItems.filter((item) => !item.marked);
-  const resultsToWrite = selectTopSummaryItems(
-    [...mergedNew, ...untouchedExisting],
-    now
+  const existingItems = await queryAllByType(
+    "NaadanChordsEmptySearchSummary",
+    "type-count-index"
   );
+  const consolidated = clusterSummaryItems([...existingItems, ...newResult]);
+  const resultsToWrite = selectTopSummaryItems(consolidated, now);
 
   await clearTable("NaadanChordsEmptySearchSummary", "searchQuery");
   await writeToTable("NaadanChordsEmptySearchSummary", resultsToWrite, now);
