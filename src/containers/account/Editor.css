@@ -76,6 +76,57 @@
 
 .Editor .editor-additional-details {
   padding: 9px 15px;
+  gap: 8px;
+}
+
+.Editor .metronome-header-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.Editor .metronome-header-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ff9700;
+  animation: metronomePulse 1s ease-in-out infinite;
+}
+
+.Editor .metronome-header-stop {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 0;
+  min-height: 0;
+  padding: 2px 4px;
+  border: none;
+  background: transparent;
+  color: #ff9700;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.85;
+  transition: opacity 0.12s ease;
+}
+
+.Editor .metronome-header-stop:hover {
+  opacity: 1;
+}
+
+@keyframes metronomePulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
 }
 
 .Editor .editor-additional-details.chord-preferences {

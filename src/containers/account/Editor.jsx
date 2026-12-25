@@ -19,6 +19,7 @@ import {
   faPaperPlane,
   faPlus,
   faMinus,
+  faStop,
 } from "@fortawesome/free-solid-svg-icons";
 import LoaderButton from "../../components/LoaderButton";
 import { uploadData } from "aws-amplify/storage";
@@ -39,6 +40,7 @@ import {
 } from "../../libs/utils";
 import EditorPanel from "./EditorPanel";
 import ContentParser from "../ContentParser";
+import Metronome from "../../components/Metronome";
 import "./Editor.css";
 
 const fieldParsers = {
@@ -92,6 +94,8 @@ export default class Editor extends Component {
       isChordControlsTrayMaximized: true,
       addUpdatedTag: true,
       disableUpdateTagCheckbox: false,
+      metronomeStatus: null,
+      metronomeStopSignal: 0,
     };
   }
 
@@ -813,15 +817,42 @@ export default class Editor extends Component {
     });
   };
 
+  handleMetronomeTempoChange = (tempo) => {
+    this.setState({
+      tempo,
+      inputUpdated: true,
+    });
+  };
+
+  handleMetronomeTimeSignatureChange = (timeSignature) => {
+    this.setState({
+      timeSignature,
+      inputUpdated: true,
+    });
+  };
+
+  handleMetronomePlayingChange = (metronomeStatus) => {
+    this.setState({ metronomeStatus });
+  };
+
+  handleStopMetronomeFromHeader = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    this.setState((prevState) => ({
+      metronomeStopSignal: prevState.metronomeStopSignal + 1,
+    }));
+  };
+
   renderScaleInputs = () => {
-    let { scaleDetailsExpanded } = this.state;
+    let { scaleDetailsExpanded, metronomeStatus, metronomeStopSignal } =
+      this.state;
     let { isViewMode } = this.props;
 
     return (
       <Row>
         <Col>
           <div
-            className={`editor-additional-details bg-light border ${
+            className={`editor-additional-details d-flex align-items-center justify-content-between flex-wrap bg-light border ${
               scaleDetailsExpanded ? "rounded-top" : "rounded"
             }`}
             style={{ cursor: "pointer" }}
@@ -842,10 +873,27 @@ export default class Editor extends Component {
                 Additional Details{" "}
                 <small className="text-muted">
                   {" "}
-                  - Key, Tempo and Time Signature
+                  - Key, Tempo, Time Signature &amp; Metronome
                 </small>
               </React.Fragment>
             </a>
+            {!scaleDetailsExpanded && metronomeStatus ? (
+              <span className="metronome-header-status">
+                <span className="metronome-header-dot" aria-hidden="true" />
+                <span>
+                  {metronomeStatus.bpm} bpm · {metronomeStatus.timeSignature}
+                </span>
+                <button
+                  type="button"
+                  className="metronome-header-stop"
+                  onClick={this.handleStopMetronomeFromHeader}
+                  aria-label="Stop metronome"
+                  title="Stop metronome"
+                >
+                  <FontAwesomeIcon icon={faStop} />
+                </button>
+              </span>
+            ) : null}
           </div>
           <Collapse in={scaleDetailsExpanded}>
             <div className="py-3 px-3 border border-top-0 rounded-bottom">
@@ -907,6 +955,15 @@ export default class Editor extends Component {
                   </Form.Group>
                 </Col>
               </Row>
+              <Metronome
+                tempo={this.state.tempo}
+                timeSignature={this.state.timeSignature}
+                readOnly={isViewMode}
+                onTempoChange={this.handleMetronomeTempoChange}
+                onTimeSignatureChange={this.handleMetronomeTimeSignatureChange}
+                onPlayingChange={this.handleMetronomePlayingChange}
+                stopSignal={metronomeStopSignal}
+              />
             </div>
           </Collapse>
         </Col>
